@@ -22,7 +22,7 @@ from django.db.models import Sum, Case, When, Value, IntegerField, Q, Prefetch
 from django.db.models.functions import Coalesce
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
-from datetime import timedelta
+from datetime import timedelta, date, datetime
 from io import BytesIO
 from pathlib import PurePath
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -1940,6 +1940,26 @@ def dashboard(request):
     })
 
 
+def _to_date_obj(val):
+    """Safely converts a string, datetime, or date into a datetime.date object."""
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        val = val.strip()
+        if not val:
+            return None
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d'):
+            try:
+                return datetime.strptime(val, fmt).date()
+            except (ValueError, TypeError):
+                continue
+    return None
+
+
 def _ensure_default_supplier_products(dpr):
     """
     Ensure default SupplierProduct records are created for a DPR if CustomerProducts exist
@@ -2003,8 +2023,8 @@ def _ensure_default_supplier_products(dpr):
                 continue
             product_default_rate_map[str(customer_product_id)] = str(rfq_product.rate_per_unit)
 
-    po_date = dpr.po_date or timezone.localdate()
-    target_customer_date = dpr.po_validity or dpr.po_date
+    po_date = _to_date_obj(dpr.po_date) or timezone.localdate()
+    target_customer_date = _to_date_obj(dpr.po_validity) or po_date
     validity_date = (target_customer_date - timedelta(days=7)) if target_customer_date else (po_date + timedelta(days=7))
 
     for p in products:
@@ -4040,8 +4060,8 @@ def customer_order_edit(request, dpr_id):
         dpr.confirmation_type = confirmation_type
         dpr.po_number = po_number
         dpr.po_value = request.POST.get('po_value') or None
-        dpr.po_validity = request.POST.get('po_validity') or None
-        dpr.po_date = request.POST.get('po_date') or None
+        dpr.po_validity = _to_date_obj(request.POST.get('po_validity'))
+        dpr.po_date = _to_date_obj(request.POST.get('po_date'))
         po_attachments = request.FILES.getlist('po_attachment')
         if po_attachments:
             from dpr.models import DPRBunchDocument
@@ -4059,7 +4079,7 @@ def customer_order_edit(request, dpr_id):
         if confirmation_type == 'Customer PO':
             po_confirmation_date = request.POST.get('po_confirmation_date', '').strip()
             if po_confirmation_date:
-                dpr.po_confirmation_date = po_confirmation_date
+                dpr.po_confirmation_date = _to_date_obj(po_confirmation_date)
             elif not dpr.po_date:
                 # If no po_date exists and no confirmation date provided, set to today
                 dpr.po_confirmation_date = timezone.localdate()
@@ -4331,7 +4351,7 @@ def dpr_supplier(request, dpr_id):
                     from datetime import datetime
                     sp_val_dt = datetime.strptime(po_validities[i], '%Y-%m-%d').date()
                     today = timezone.localdate()
-                    target_customer_date = dpr.po_validity or dpr.po_date
+                    target_customer_date = _to_date_obj(dpr.po_validity) or _to_date_obj(dpr.po_date)
 
                     # Check 1: Cannot be in the past (only enforced if customer PO date is today/future or not set)
                     if not target_customer_date or target_customer_date >= today:
@@ -4475,7 +4495,7 @@ def dpr_supplier(request, dpr_id):
     # po_prepared is True only when at least one supplier order had its PO PDF generated
     po_prepared = any(sp.po_pdf_generated for sp in supplier_orders)
 
-    target_customer_date = dpr.po_validity or dpr.po_date
+    target_customer_date = _to_date_obj(dpr.po_validity) or _to_date_obj(dpr.po_date)
     default_supplier_validity = (target_customer_date - timedelta(days=7)) if target_customer_date else (timezone.localdate() + timedelta(days=7))
 
     for p in products:
@@ -6713,9 +6733,9 @@ def customer_order(request):
 
         po_value = request.POST.get('po_value')
 
-        po_validity = request.POST.get('po_validity')
+        po_validity = _to_date_obj(request.POST.get('po_validity'))
 
-        po_date = request.POST.get('po_date')
+        po_date = _to_date_obj(request.POST.get('po_date'))
 
         po_attachments = request.FILES.getlist('po_attachment')
         po_attachment = po_attachments[0] if po_attachments else request.FILES.get('po_attachment')
