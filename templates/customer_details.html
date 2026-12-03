@@ -761,25 +761,42 @@ function initMultiSelect(container, draftStorageKey, addNewUserUrl) {
         trigger.title = selectedDisplays.length > 0 ? selectedDisplays.join(', ') : 'Click to select multiple users';
     }
 
+    function positionDropdownElement(dd, trig) {
+        const rect = trig.getBoundingClientRect();
+        const ddWidth = Math.max(rect.width, 240);
+        const ddHeight = dd.offsetHeight || 260;
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const spaceAbove = rect.top;
+
+        dd.style.position = 'fixed';
+        dd.style.width = ddWidth + 'px';
+        dd.style.zIndex = '999999';
+
+        if (spaceBelow < ddHeight + 8 && spaceAbove > spaceBelow) {
+            dd.style.top = Math.max(8, rect.top - ddHeight - 2) + 'px';
+        } else {
+            dd.style.top = (rect.bottom + 2) + 'px';
+        }
+
+        const leftPos = Math.min(rect.left, Math.max(8, window.innerWidth - ddWidth - 8));
+        dd.style.left = leftPos + 'px';
+    }
+
     function updateDropdownPosition() {
-        const rect = trigger.getBoundingClientRect();
-        dropdown.style.position = 'fixed';
-        dropdown.style.top = (rect.bottom + 2) + 'px';
-        dropdown.style.left = rect.left + 'px';
-        dropdown.style.width = Math.max(rect.width, 240) + 'px';
-        dropdown.style.zIndex = '999999';
+        positionDropdownElement(dropdown, trigger);
     }
 
     function showDropdown() {
         if (openDropdownManager && openDropdownManager !== hideDropdown) {
             openDropdownManager();
         }
-        updateDropdownPosition();
         dropdown.classList.add('active-show');
+        updateDropdownPosition();
         trigger.classList.add('active');
         if (filterInput) {
             filterInput.value = '';
             filterOptions('');
+            updateDropdownPosition();
             setTimeout(() => filterInput.focus(), 20);
         }
         openDropdownManager = hideDropdown;
@@ -926,8 +943,15 @@ window.addEventListener('scroll', function() {
                 const trigger = container.querySelector('.user-multi-select-trigger');
                 if (trigger) {
                     const rect = trigger.getBoundingClientRect();
-                    activeDd.style.top = (rect.bottom + 2) + 'px';
-                    activeDd.style.left = rect.left + 'px';
+                    const ddHeight = activeDd.offsetHeight || 260;
+                    const ddWidth = Math.max(rect.width, 240);
+                    const spaceBelow = window.innerHeight - rect.bottom;
+                    if (spaceBelow < ddHeight + 8 && rect.top > spaceBelow) {
+                        activeDd.style.top = Math.max(8, rect.top - ddHeight - 2) + 'px';
+                    } else {
+                        activeDd.style.top = (rect.bottom + 2) + 'px';
+                    }
+                    activeDd.style.left = Math.min(rect.left, Math.max(8, window.innerWidth - ddWidth - 8)) + 'px';
                 }
             }
         }

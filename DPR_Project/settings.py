@@ -227,7 +227,7 @@ DEFAULT_FROM_EMAIL = os.environ.get(
 )
 SUPPLIER_RFQ_TO_EMAIL = os.environ.get(
     'DJANGO_SUPPLIER_RFQ_TO_EMAIL',
-    'ftp@mesinstruments.co.in'
+    'purchase@mesinstruments.co.in'
 )
 # IMAP Settings for Inbox Sync
 EMAIL_IMAP_HOST = os.environ.get('DJANGO_EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')

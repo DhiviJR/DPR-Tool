@@ -70,7 +70,7 @@
                     <select name="supplier[]" class="form-select supplier-dropdown" style="min-width: 250px;" required>
                       <option value="">Select</option>
                       {% for s in suppliers %}
-                      <option value="{{ s.id }}" {% if s.id == sp.supplier.id %}selected{% endif %}>{{ s.supplier_name }}</option>
+                      <option value="{{ s.id }}" data-rfq-status="{{ s.rfq_status_text|default:'' }}" {% if s.id == sp.supplier.id %}selected{% endif %}>{{ s.supplier_name }}</option>
                       {% endfor %}
                     </select>
                     <button type="button"
@@ -78,6 +78,7 @@
                             data-bs-toggle="modal"
                             data-bs-target="#supplierModal">+</button>
                   </div>
+                  <div class="supplier-rfq-status-msg text-primary fw-semibold mt-1" style="font-size: 0.72rem; line-height: 1.2; display: none;"></div>
                 </td>
                 <td><input type="number" step="0.01" name="rate_per_unit[]" class="form-control rate-input" style="min-width: 180px;" value="{{ sp.rate_per_unit }}" required></td>
                 <td>
@@ -123,7 +124,7 @@
                     <select name="supplier[]" class="form-select supplier-dropdown" style="min-width: 250px;" required>
                       <option value="">Select</option>
                       {% for s in suppliers %}
-                      <option value="{{ s.id }}">{{ s.supplier_name }}</option>
+                      <option value="{{ s.id }}" data-rfq-status="{{ s.rfq_status_text|default:'' }}">{{ s.supplier_name }}</option>
                       {% endfor %}
                     </select>
                     <button type="button"
@@ -131,6 +132,7 @@
                             data-bs-toggle="modal"
                             data-bs-target="#supplierModal">+</button>
                   </div>
+                  <div class="supplier-rfq-status-msg text-primary fw-semibold mt-1" style="font-size: 0.72rem; line-height: 1.2; display: none;"></div>
                 </td>
                 <td><input type="number" step="0.01" name="rate_per_unit[]" class="form-control rate-input" style="min-width: 180px;" required></td>
                 <td>
@@ -530,7 +532,25 @@ function handleProductChange(row) {
   updateSupplierEmailButtons();
 }
 
+function updateSupplierRfqStatus(row) {
+  if (!row) return;
+  const supplierDropdown = row.querySelector('.supplier-dropdown');
+  const statusEl = row.querySelector('.supplier-rfq-status-msg');
+  if (!supplierDropdown || !statusEl) return;
+
+  const selectedOpt = supplierDropdown.options[supplierDropdown.selectedIndex];
+  const statusText = selectedOpt ? (selectedOpt.dataset.rfqStatus || '').trim() : '';
+  if (statusText) {
+    statusEl.innerHTML = `<i class="bi bi-envelope-check me-1"></i>${statusText}`;
+    statusEl.style.display = 'block';
+  } else {
+    statusEl.textContent = '';
+    statusEl.style.display = 'none';
+  }
+}
+
 function handleSupplierChange(row) {
+  updateSupplierRfqStatus(row);
   const productSelect = row.querySelector('.product-select');
   const supplierDropdown = row.querySelector('.supplier-dropdown');
   const rateInput = row.querySelector('.rate-input');
@@ -680,7 +700,7 @@ document.getElementById('addSupplierRow')?.addEventListener('click', function ()
         <select name="supplier[]" class="form-select supplier-dropdown" style="min-width: 250px;" required>
           <option value="">Select</option>
           {% for s in suppliers %}
-          <option value="{{ s.id }}">{{ s.supplier_name }}</option>
+          <option value="{{ s.id }}" data-rfq-status="{{ s.rfq_status_text|default:'' }}">{{ s.supplier_name }}</option>
           {% endfor %}
         </select>
         <button type="button"
@@ -688,6 +708,7 @@ document.getElementById('addSupplierRow')?.addEventListener('click', function ()
                 data-bs-toggle="modal"
                 data-bs-target="#supplierModal">+</button>
       </div>
+      <div class="supplier-rfq-status-msg text-primary fw-semibold mt-1" style="font-size: 0.72rem; line-height: 1.2; display: none;"></div>
     </td>
     <td><input type="number" step="0.01" name="rate_per_unit[]" class="form-control rate-input" style="min-width: 180px;" required></td>
     <td>
@@ -865,6 +886,7 @@ function updateSupplierRowValues() {
   const rows = document.querySelectorAll('#supplierTable tbody tr');
 
   rows.forEach(row => {
+    updateSupplierRfqStatus(row);
     const qtyInput = row.querySelector('.quantity-input');
     const rateInput = row.querySelector('.rate-input');
     const valueInput = row.querySelector('.po-value-input');
@@ -1804,6 +1826,152 @@ document.getElementById('maximizeSupplierEmailChainBtn')?.addEventListener('clic
     }
   }
 });
+
+(function() {
+  let activeMenu = null;
+  let activeTrigger = null;
+
+  function closeActiveSupplierMenu() {
+    if (activeMenu) {
+      activeMenu.remove();
+      activeMenu = null;
+      activeTrigger = null;
+    }
+  }
+
+  function syncTriggerLabel(selectEl, triggerBtn) {
+    const selectedOpt = selectEl.options[selectEl.selectedIndex];
+    triggerBtn.textContent = selectedOpt ? selectedOpt.textContent : 'Select';
+  }
+
+  function enhanceSupplierDropdown(selectEl) {
+    if (!selectEl || selectEl.dataset.enhanced === 'true') return;
+    selectEl.dataset.enhanced = 'true';
+
+    const triggerBtn = document.createElement('button');
+    triggerBtn.type = 'button';
+    triggerBtn.className = 'form-select text-start supplier-custom-trigger';
+    triggerBtn.style.minWidth = selectEl.style.minWidth || '250px';
+    triggerBtn.style.whiteSpace = 'nowrap';
+    triggerBtn.style.overflow = 'hidden';
+    triggerBtn.style.textOverflow = 'ellipsis';
+    syncTriggerLabel(selectEl, triggerBtn);
+
+    selectEl.classList.add('d-none');
+    selectEl.parentNode.insertBefore(triggerBtn, selectEl.nextSibling);
+
+    selectEl.addEventListener('change', function() {
+      syncTriggerLabel(selectEl, triggerBtn);
+    });
+
+    triggerBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (activeTrigger === triggerBtn) {
+        closeActiveSupplierMenu();
+        return;
+      }
+      closeActiveSupplierMenu();
+
+      const menu = document.createElement('div');
+      menu.className = 'bg-white border rounded shadow-sm py-1 supplier-custom-menu';
+      menu.style.position = 'fixed';
+      menu.style.zIndex = '99999';
+      menu.style.maxHeight = '280px';
+      menu.style.overflowY = 'auto';
+
+      const rect = triggerBtn.getBoundingClientRect();
+      menu.style.minWidth = Math.max(rect.width, 250) + 'px';
+
+      Array.from(selectEl.options).forEach(opt => {
+        const item = document.createElement('div');
+        item.className = 'px-2 py-1';
+        item.style.cursor = 'pointer';
+        item.style.fontSize = '0.88rem';
+
+        const isSelected = opt.value === selectEl.value;
+        if (isSelected) {
+          item.style.backgroundColor = '#0d6efd';
+          item.style.color = '#ffffff';
+        }
+
+        const nameDiv = document.createElement('div');
+        nameDiv.textContent = opt.textContent;
+        item.appendChild(nameDiv);
+
+        const rfqStatus = (opt.dataset.rfqStatus || '').trim();
+        if (rfqStatus) {
+          const statusDiv = document.createElement('div');
+          statusDiv.style.fontSize = '0.7rem';
+          statusDiv.style.lineHeight = '1.15';
+          statusDiv.style.color = isSelected ? '#e0ecff' : '#0d6efd';
+          statusDiv.innerHTML = `<i class="bi bi-envelope-check me-1"></i>${rfqStatus}`;
+          item.appendChild(statusDiv);
+        }
+
+        item.addEventListener('mouseenter', function() {
+          if (!isSelected) {
+            item.style.backgroundColor = '#e9ecef';
+          }
+        });
+        item.addEventListener('mouseleave', function() {
+          if (!isSelected) {
+            item.style.backgroundColor = '';
+          }
+        });
+        item.addEventListener('click', function(ev) {
+          ev.stopPropagation();
+          selectEl.value = opt.value;
+          syncTriggerLabel(selectEl, triggerBtn);
+          closeActiveSupplierMenu();
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+
+        menu.appendChild(item);
+      });
+
+      document.body.appendChild(menu);
+      const menuHeight = menu.offsetHeight || 220;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      if (spaceBelow < menuHeight + 8 && rect.top > spaceBelow) {
+        menu.style.top = Math.max(8, rect.top - menuHeight - 2) + 'px';
+      } else {
+        menu.style.top = (rect.bottom + 2) + 'px';
+      }
+      menu.style.left = Math.min(rect.left, Math.max(8, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+
+      activeMenu = menu;
+      activeTrigger = triggerBtn;
+    });
+  }
+
+  document.addEventListener('click', function(e) {
+    if (activeMenu && !activeMenu.contains(e.target) && e.target !== activeTrigger) {
+      closeActiveSupplierMenu();
+    }
+  });
+  window.addEventListener('scroll', closeActiveSupplierMenu, true);
+  window.addEventListener('resize', closeActiveSupplierMenu);
+
+  function initAllSupplierDropdowns() {
+    document.querySelectorAll('#supplierTable .supplier-dropdown').forEach(enhanceSupplierDropdown);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAllSupplierDropdowns);
+  } else {
+    initAllSupplierDropdowns();
+  }
+
+  const tbody = document.querySelector('#supplierTable tbody');
+  if (tbody) {
+    const observer = new MutationObserver(() => {
+      initAllSupplierDropdowns();
+    });
+    observer.observe(tbody, { childList: true });
+  }
+})();
 </script>
 
 {% endblock %}

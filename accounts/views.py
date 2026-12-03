@@ -144,9 +144,17 @@ def _quote_number_sequence(quotation_number):
     return int(match.group(1)), match.group(2)
 
 
+def _get_financial_year_suffix(ref_date=None):
+    """Return Indian financial year suffix like '25-26' (Apr-Mar)."""
+    d = ref_date or timezone.localdate()
+    if d.month >= 4:
+        return f"{d.year % 100:02d}-{(d.year + 1) % 100:02d}"
+    return f"{(d.year - 1) % 100:02d}-{d.year % 100:02d}"
+
+
 def _get_next_mes_quote_base_no(rfq=None):
-    # Starting sequence for Quotation starts from MES_Q00001_25-26 and follows the order
-    year_suffix = '25-26'
+    # Starting sequence for Quotation follows financial year (e.g. MES_Q00001_26-27)
+    year_suffix = _get_financial_year_suffix()
     max_seq = 0
 
     for quote_no in RFQQuotation.objects.values_list('quotation_number', flat=True):
@@ -791,7 +799,7 @@ def _create_rfq_quotation_record(rfq, products, product_ids, email_sent=False, c
         quotation_number = _get_next_mes_quote_base_no(rfq)
         while RFQQuotation.objects.filter(quotation_number=quotation_number).exists():
             seq, suffix = _quote_number_sequence(quotation_number)
-            year_suffix = suffix or '25-26'
+            year_suffix = suffix or _get_financial_year_suffix()
             quotation_number = f"MES_Q{(seq or 0) + 1:05d}_{year_suffix}"
 
     quotation = RFQQuotation.objects.create(
@@ -1238,9 +1246,9 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
             kind_attention = c_person
 
     if kind_attention:
-        story.append(Paragraph(f'<b>Kind Attension : {pdf_text(kind_attention)}</b>', normal))
+        story.append(Paragraph(f'<b>Kind Attention : {pdf_text(kind_attention)}</b>', normal))
     else:
-        story.append(Paragraph('<b>Kind Attension : -</b>', normal))
+        story.append(Paragraph('<b>Kind Attention : -</b>', normal))
     story.append(Paragraph(f'Phone :{pdf_text(customer_phone)}', normal))
     if customer.email:
         story.append(Paragraph(f'Email-ID :{pdf_text(customer.email)}', normal))
@@ -1499,7 +1507,7 @@ def _send_rfq_supplier_price_requests(
                 subject=subject,
                 body=message,
                 from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[getattr(settings, 'SUPPLIER_RFQ_TO_EMAIL', 'ftp@mesinstruments.co.in')],  # Host copy recipient (ftp@mesinstruments.co.in); suppliers stay in BCC
+                to=[getattr(settings, 'SUPPLIER_RFQ_TO_EMAIL', 'purchase@mesinstruments.co.in')],  # Host copy recipient (purchase@mesinstruments.co.in); suppliers stay in BCC
                 bcc=recipient_list,
                 cc=cc_list,
             )
@@ -4192,7 +4200,7 @@ def dpr_supplier(request, dpr_id):
     from products.models import SupplierProduct
 
     products = CustomerProduct.objects.filter(dpr=dpr)
-    suppliers = Supplier.objects.all()
+    suppliers_qs = Supplier.objects.order_by('supplier_name')
     total_customer_quantity = products.aggregate(
         total=Coalesce(Sum('quantity_ordered'), 0)
     )['total']
@@ -4212,6 +4220,8 @@ def dpr_supplier(request, dpr_id):
 
     rfq_rate_map = {}
     product_default_rate_map = {}
+    rfq_requested_supplier_ids = set()
+    rfq_quoted_supplier_ids = set()
     rfq_supplier_prices = RFQSupplierPrice.objects.filter(
         product__rfq__customer=dpr.customer
     ).select_related('product', 'supplier').order_by('product__rfq__created_at')
@@ -4223,12 +4233,46 @@ def dpr_supplier(request, dpr_id):
             customer_product_id = product_lookup.get(name_key)
         if not customer_product_id:
             continue
+        rfq_quoted_supplier_ids.add(supplier_price.supplier_id)
         rfq_rate_map.setdefault(str(customer_product_id), {})[
             str(supplier_price.supplier_id)
         ] = str(supplier_price.price)
         # Use the first supplier price as the default rate for the product
         if str(customer_product_id) not in product_default_rate_map:
             product_default_rate_map[str(customer_product_id)] = str(supplier_price.price)
+
+    # Identify suppliers selected in RFQ for price request mail (unknown/requested price)
+    rfq_products_all = RFQProduct.objects.filter(
+        rfq__customer=dpr.customer
+    ).select_related('supplier').prefetch_related('suppliers')
+    for rfq_prod in rfq_products_all:
+        name_key = (rfq_prod.product_name or '').strip().lower()
+        type_key = (rfq_prod.product_type or '').strip().lower()
+        customer_product_id = product_lookup.get((name_key, type_key)) or product_lookup.get(name_key)
+        if not customer_product_id:
+            continue
+        if rfq_prod.supplier_id:
+            rfq_requested_supplier_ids.add(rfq_prod.supplier_id)
+        for req_sup in rfq_prod.suppliers.all():
+            rfq_requested_supplier_ids.add(req_sup.id)
+
+    direct_selected_supplier_ids = {sp.supplier_id for sp in supplier_orders if sp.supplier_id}
+
+    suppliers = list(suppliers_qs)
+    for s in suppliers:
+        if s.id in rfq_requested_supplier_ids:
+            s.rfq_status_text = "Price Request Mail Sent"
+            s._sort_rank = 0
+        elif s.id in rfq_quoted_supplier_ids:
+            s.rfq_status_text = "Selected in RFQ"
+            s._sort_rank = 1
+        elif s.id in direct_selected_supplier_ids:
+            s.rfq_status_text = "Selected Directly"
+            s._sort_rank = 2
+        else:
+            s.rfq_status_text = ""
+            s._sort_rank = 3
+    suppliers.sort(key=lambda s: (s._sort_rank, (s.supplier_name or '').lower()))
 
     # Also check known-price RFQ products (rate_per_unit > 0) as default rates
     rfq_products_known = RFQProduct.objects.filter(
@@ -5308,66 +5352,108 @@ def rfq_details(request):
                     source_email_objs = list(EmailRecord.objects.filter(pk__in=email_id_list))
                     source_email_obj = source_email_objs[0] if source_email_objs else None
 
-            with transaction.atomic():
-                rfq = RFQ.objects.create(
-                    mail_date=mail_date,
-                    customer=customer,
-                    enquiry_details=enquiry_details,
-                    remarks=remarks or None,
-                    attachment=None,
-                    source_email=source_email_obj
-                )
-                from rfq.models import RFQAttachment
-                first_saved_att = None
-                if attachments:
-                    for att_file in attachments:
-                        r_att = RFQAttachment.objects.create(rfq=rfq, file=att_file)
-                        if not first_saved_att:
-                            first_saved_att = r_att
-                elif attachment:
-                    first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=attachment)
+            from django.db import IntegrityError
+            from django.urls import reverse
+            try:
+                with transaction.atomic():
+                    rfq = RFQ.objects.create(
+                        mail_date=mail_date,
+                        customer=customer,
+                        enquiry_details=enquiry_details,
+                        remarks=remarks or None,
+                        attachment=None,
+                        source_email=source_email_obj
+                    )
+                    from rfq.models import RFQAttachment
+                    first_saved_att = None
+                    if attachments:
+                        for att_file in attachments:
+                            r_att = RFQAttachment.objects.create(rfq=rfq, file=att_file)
+                            if not first_saved_att:
+                                first_saved_att = r_att
+                    elif attachment:
+                        first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=attachment)
 
-                if first_saved_att and first_saved_att.file:
-                    rfq.attachment.name = first_saved_att.file.name
-                    rfq.save(update_fields=['attachment'])
-                if source_email_objs:
-                    for s_obj in source_email_objs:
-                        s_obj.is_added_to_rfq = True
-                        s_obj.save(update_fields=['is_added_to_rfq'])
+                    if first_saved_att and first_saved_att.file:
+                        rfq.attachment.name = first_saved_att.file.name
+                        rfq.save(update_fields=['attachment'])
+                    if source_email_objs:
+                        for s_obj in source_email_objs:
+                            s_obj.is_added_to_rfq = True
+                            s_obj.save(update_fields=['is_added_to_rfq'])
 
-                        # Convert / Link each EmailRecord into RFQEmailMessage for this RFQ
-                        msg_id = s_obj.imap_uid or f"<er-{s_obj.id}@inbox>"
-                        if not msg_id.startswith('<'):
-                            msg_id = f"<{msg_id}>"
-                        if not RFQEmailMessage.objects.filter(message_id=msg_id).exists():
-                            RFQEmailMessage.objects.create(
-                                rfq=rfq,
-                                message_id=msg_id,
-                                sender=s_obj.sender or (rfq.customer.email if rfq.customer else 'Unknown'),
-                                recipients=settings.DEFAULT_FROM_EMAIL,
-                                subject=s_obj.subject or f"Enquiry - {rfq.rfq_no}",
-                                body=s_obj.body or rfq.enquiry_details,
-                                direction='IN',
-                                sent_at=s_obj.received_at or rfq.created_at
+                            # Convert / Link each EmailRecord into RFQEmailMessage for this RFQ
+                            msg_id = s_obj.imap_uid or f"<er-{s_obj.id}@inbox>"
+                            if not msg_id.startswith('<'):
+                                msg_id = f"<{msg_id}>"
+                            if not RFQEmailMessage.objects.filter(message_id=msg_id).exists():
+                                RFQEmailMessage.objects.create(
+                                    rfq=rfq,
+                                    message_id=msg_id,
+                                    sender=s_obj.sender or (rfq.customer.email if rfq.customer else 'Unknown'),
+                                    recipients=settings.DEFAULT_FROM_EMAIL,
+                                    subject=s_obj.subject or f"Enquiry - {rfq.rfq_no}",
+                                    body=s_obj.body or rfq.enquiry_details,
+                                    direction='IN',
+                                    sent_at=s_obj.received_at or rfq.created_at
+                                )
+                    for product_row in product_rows:
+                        selected_suppliers = product_row.pop('suppliers', [])
+                        supplier_prices = product_row.pop('supplier_prices', [])
+                        product_row.pop('id', None)
+                        rfq_product = RFQProduct.objects.create(rfq=rfq, **product_row)
+                        if selected_suppliers:
+                            rfq_product.suppliers.set(selected_suppliers)
+                        RFQSupplierPrice.objects.bulk_create([
+                            RFQSupplierPrice(
+                                product=rfq_product,
+                                supplier_id=price_row['supplier_id'],
+                                price=price_row['price'],
+                                value=price_row['value']
                             )
-                for product_row in product_rows:
-                    selected_suppliers = product_row.pop('suppliers', [])
-                    supplier_prices = product_row.pop('supplier_prices', [])
-                    product_row.pop('id', None)
-                    rfq_product = RFQProduct.objects.create(rfq=rfq, **product_row)
-                    if selected_suppliers:
-                        rfq_product.suppliers.set(selected_suppliers)
-                    RFQSupplierPrice.objects.bulk_create([
-                        RFQSupplierPrice(
-                            product=rfq_product,
-                            supplier_id=price_row['supplier_id'],
-                            price=price_row['price'],
-                            value=price_row['value']
-                        )
-                        for price_row in supplier_prices
-                    ])
-                    product_row['suppliers'] = selected_suppliers
-                    product_row['supplier_prices'] = supplier_prices
+                            for price_row in supplier_prices
+                        ])
+                        product_row['suppliers'] = selected_suppliers
+                        product_row['supplier_prices'] = supplier_prices
+            except IntegrityError:
+                restore_draft = {
+                    'mail_date': str(mail_date),
+                    'region': getattr(customer, 'region', '') or '',
+                    'customer_id': str(customer.id) if customer else '',
+                    'customer_users': request.POST.get('customer_users', ''),
+                    'customer_user_ids': request.POST.get('customer_user_ids', ''),
+                    'enquiry_details': enquiry_details,
+                    'remarks': remarks,
+                    'from_email_id': from_email_id,
+                    'products': [
+                        {
+                            'product_name': pr['product_name'],
+                            'product_type': pr['product_type'] or '',
+                            'price_known': 'yes' if pr['price_known'] else 'no',
+                            'quantity': pr['quantity'],
+                            'unit': pr['unit'],
+                            'rate_per_unit': str(pr['rate_per_unit']),
+                            'remarks': pr['remarks'] or '',
+                            'product_specifications': pr['product_specifications'],
+                            'supplier_prices': [
+                                {
+                                    'supplier_id': str(sp['supplier_id']),
+                                    'price': str(sp['price']),
+                                    'value': str(sp['value']),
+                                }
+                                for sp in pr.get('supplier_prices', [])
+                            ],
+                            'suppliers': [str(s.id) for s in pr.get('suppliers', [])],
+                        }
+                        for pr in product_rows
+                    ],
+                }
+                request.session['rfq_concurrency_restore'] = json.dumps(restore_draft)
+                messages.warning(
+                    request,
+                    'Another user submitted an RFQ at the exact same time. Your entered details have been preserved—please click "+ Add RFQ" again to submit.'
+                )
+                return redirect(f"{reverse('rfq_details')}?restore_draft=1")
             if send_supplier_email:
                 subject_to_send = supplier_email_subject
                 if '{rfq_no}' in subject_to_send:
@@ -5862,6 +5948,7 @@ def rfq_details(request):
             'customer_id': rfq.customer_id,
             'customer_name': customer.customer_name if customer else '',
             'customer_user_detail_id': getattr(customer, 'user_detail_id', '') or '',
+            'customer_user_ids': [u.id for u in customer.users_list] if customer else [],
             'customer_contact_person': getattr(customer, 'kind_attention_display', '') or getattr(customer, 'contact_person', '') or '',
             'customer_contact_number': getattr(customer, 'contact_number', '') or '',
             'customer_user_mail_id': getattr(customer, 'user_mail_id', '') or '',
@@ -6032,6 +6119,7 @@ def rfq_details(request):
         'tab_counts': tab_counts,
         'next_rfq_no': next_rfq_no,
         'email_prefill_products_json': email_prefill_products_json,
+        'rfq_concurrency_restore_json': request.session.pop('rfq_concurrency_restore', ''),
     })
 
 
@@ -6114,7 +6202,10 @@ def rfq_quotation_download(request, rfq_id):
         rfq, product_ids, supplier_price_ids, mes_rates=mes_rates, delivery_weeks=delivery_weeks, installation_charge=installation_charge
     )
     if not products:
-        messages.error(request, 'Select at least one product to prepare quotation.')
+        err_msg = 'Select at least one product to prepare quotation.'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': err_msg}, status=400)
+        messages.error(request, err_msg)
         return redirect('rfq_details')
 
     # Quotation Validation: Check if all selected products have finalized prices
@@ -6125,10 +6216,10 @@ def rfq_quotation_download(request, rfq_id):
     ]
 
     if invalid_products:
-        messages.error(
-            request,
-            'Cannot prepare quotation because one or more selected products do not have a finalized price.'
-        )
+        err_msg = 'Cannot prepare quotation because one or more selected products do not have a finalized price.'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': err_msg}, status=400)
+        messages.error(request, err_msg)
         return redirect('rfq_details')
 
     custom_terms = (
