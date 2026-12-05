@@ -111,8 +111,44 @@ def dashboard(request):
     )
     counts['CUSTOMER_ORDER'] = cust_order_qs.count()
 
+    records = list(records[:100])
+
+    # Link each email to the RFQ / PO (DPR) record that was created from it,
+    # so the dashboard can show the RFQ number and the customer PO number.
+    email_ids = [r.id for r in records]
+    rfq_by_email = {}
+    dpr_by_email = {}
+    if email_ids:
+        from dpr.models import DPR
+        from rfq.models import RFQ
+        for rq in RFQ.objects.filter(source_email_id__in=email_ids).order_by('-id'):
+            rfq_by_email.setdefault(rq.source_email_id, rq)
+        for dp in DPR.objects.filter(source_email_id__in=email_ids).order_by('-id'):
+            dpr_by_email.setdefault(dp.source_email_id, dp)
+    for record in records:
+        record.linked_rfq = rfq_by_email.get(record.id)
+        record.linked_dpr = dpr_by_email.get(record.id)
+
+    # Supplier PO numbers raised against each linked DPR, shown on the PO badge.
+    dpr_ids = [r.linked_dpr.id for r in records if r.linked_dpr]
+    supplier_po_by_dpr = {}
+    if dpr_ids:
+        from products.models import SupplierProduct
+        for sp in SupplierProduct.objects.filter(
+            customer_product__dpr_id__in=dpr_ids
+        ).select_related('customer_product__dpr').order_by('id'):
+            dp = sp.customer_product.dpr
+            po_num = (sp.po_number or '').strip()
+            if not po_num:
+                po_num = f'SPO-{(dp.po_date or dp.created_at.date()):%Y%m%d}-{dp.id:04d}-{(sp.supplier_id or 0):04d}'
+            numbers = supplier_po_by_dpr.setdefault(dp.id, [])
+            if po_num not in numbers:
+                numbers.append(po_num)
+    for record in records:
+        record.linked_dpr_supplier_po = ', '.join(supplier_po_by_dpr.get(record.linked_dpr.id, [])) if record.linked_dpr else ''
+
     return render(request, 'email_classifier/dashboard.html', {
-        'records': records[:100],
+        'records': records,
         'counts': counts,
         'selected_category': selected_category,
         'total_emails_count': total_emails_count,

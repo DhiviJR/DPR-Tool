@@ -206,6 +206,14 @@ document.addEventListener('DOMContentLoaded', function () {
             return states.includes(filterValue) || row.dataset.filterState === filterValue;
         }
     });
+
+    // Deep link: /dpr-view/?q=<serial or PO> pre-fills the search box
+    const deepLinkQuery = new URLSearchParams(window.location.search).get('q');
+    const dprSearchInput = document.getElementById('dprSearch');
+    if (deepLinkQuery && dprSearchInput) {
+        dprSearchInput.value = deepLinkQuery;
+        dprSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
 });
 </script>
 

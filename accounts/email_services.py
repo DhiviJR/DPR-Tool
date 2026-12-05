@@ -154,6 +154,7 @@ def send_threaded_rfq_email(
     body,
     to_emails,
     cc_emails=None,
+    bcc_emails=None,
     attachments=None,
     parent_message_id=None
 ):
@@ -163,6 +164,7 @@ def send_threaded_rfq_email(
     """
     to_list = [e.strip() for e in (to_emails or []) if e and e.strip()]
     cc_list = [e.strip() for e in (cc_emails or []) if e and e.strip()]
+    bcc_list = [e.strip() for e in (bcc_emails or []) if e and e.strip()]
 
     # If rfq is None, attempt to resolve it from parent message or subject/body
     if not rfq and parent_message_id:
@@ -213,6 +215,7 @@ def send_threaded_rfq_email(
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=to_list,
         cc=cc_list,
+        bcc=bcc_list,
         headers=headers
     )
 

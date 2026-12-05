@@ -113,3 +113,17 @@ class Customer(models.Model):
 
     def __str__(self):
         return self.clean_customer_name
+
+
+class Region(models.Model):
+    name = models.CharField(max_length=50, unique=True, verbose_name="Region Name")
+    state_code = models.CharField(max_length=10, blank=True, null=True, verbose_name="State Code")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+        verbose_name = 'Region'
+        verbose_name_plural = 'Regions'
+
+    def __str__(self):
+        return self.name

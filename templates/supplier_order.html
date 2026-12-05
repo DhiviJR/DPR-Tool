@@ -1884,11 +1884,28 @@ document.getElementById('maximizeSupplierEmailChainBtn')?.addEventListener('clic
       const rect = triggerBtn.getBoundingClientRect();
       menu.style.minWidth = Math.max(rect.width, 250) + 'px';
 
+      const searchWrap = document.createElement('div');
+      searchWrap.className = 'p-2 border-bottom bg-light';
+      const searchInput = document.createElement('input');
+      searchInput.type = 'text';
+      searchInput.className = 'form-control form-control-sm';
+      searchInput.placeholder = 'Search supplier...';
+      searchInput.autocomplete = 'off';
+      searchWrap.appendChild(searchInput);
+      menu.appendChild(searchWrap);
+      searchInput.addEventListener('input', function () {
+        const query = searchInput.value.trim().toLowerCase();
+        menu.querySelectorAll('[data-supplier-text]').forEach(function (item) {
+          item.style.display = item.dataset.supplierText.indexOf(query) === -1 ? 'none' : '';
+        });
+      });
+
       Array.from(selectEl.options).forEach(opt => {
         const item = document.createElement('div');
         item.className = 'px-2 py-1';
         item.style.cursor = 'pointer';
         item.style.fontSize = '0.88rem';
+        item.dataset.supplierText = (opt.textContent || '').toLowerCase();
 
         const isSelected = opt.value === selectEl.value;
         if (isSelected) {
@@ -1943,6 +1960,7 @@ document.getElementById('maximizeSupplierEmailChainBtn')?.addEventListener('clic
 
       activeMenu = menu;
       activeTrigger = triggerBtn;
+      searchInput.focus();
     });
   }
 

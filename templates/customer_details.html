@@ -310,11 +310,11 @@
             </div>
             <div class="col" style="min-width: 100px;">
                 <label class="form-label small fw-semibold text-nowrap mb-1">Region *</label>
-                <select name="region" id="addCustomerRegion" class="form-select form-select-sm" required>
+                <select name="region" id="addCustomerRegion" class="form-select form-select-sm" data-add-new-url="{% url 'region_details' %}" data-add-new-label="Region" required>
                     <option value="">Select</option>
-                    <option value="Chennai" {% if prefill_data.region == 'Chennai' %}selected{% endif %}>Chennai</option>
-                    <option value="Hosur" {% if prefill_data.region == 'Hosur' %}selected{% endif %}>Hosur</option>
-                    <option value="Coimbatore" {% if prefill_data.region == 'Coimbatore' %}selected{% endif %}>Coimbatore</option>
+                    {% for region_name in region_options %}
+                    <option value="{{ region_name }}" {% if prefill_data.region == region_name %}selected{% endif %}>{{ region_name }}</option>
+                    {% endfor %}
                 </select>
             </div>
             <div class="col" style="min-width: 170px;">
@@ -434,11 +434,11 @@
                             <textarea name="customer_name" form="form-{{ customer.id }}" class="form-control form-control-sm master-edit-field js-auto-expand" rows="1" style="height: 31px; min-height: 31px; resize: vertical; overflow-y: hidden; background-color: transparent;" required disabled>{{ customer.customer_name }}</textarea>
                         </td>
                         <td>
-                            <select name="region" form="form-{{ customer.id }}" class="form-select form-select-sm master-edit-field js-row-region-select" required disabled>
+                            <select name="region" form="form-{{ customer.id }}" class="form-select form-select-sm master-edit-field js-row-region-select" data-add-new-url="{% url 'region_details' %}" data-add-new-label="Region" required disabled>
                                 <option value="">Select</option>
-                                <option value="Chennai" {% if customer.region == 'Chennai' %}selected{% endif %}>Chennai</option>
-                                <option value="Hosur" {% if customer.region == 'Hosur' %}selected{% endif %}>Hosur</option>
-                                <option value="Coimbatore" {% if customer.region == 'Coimbatore' %}selected{% endif %}>Coimbatore</option>
+                                {% for region_name in region_options %}
+                                <option value="{{ region_name }}" {% if customer.region == region_name %}selected{% endif %}>{{ region_name }}</option>
+                                {% endfor %}
                             </select>
                         </td>
                         <td>
@@ -826,6 +826,54 @@ function initMultiSelect(container, draftStorageKey, addNewUserUrl) {
         }
     }
 
+    function updateDuplicateUserWarning(selectedIds) {
+        let warnEl = container.querySelector('.user-duplicate-warning');
+        if (!warnEl) {
+            warnEl = document.createElement('div');
+            warnEl.className = 'user-duplicate-warning text-warning-emphasis bg-warning-subtle border border-warning-subtle rounded px-2 py-1 mt-1 d-none shadow-sm';
+            warnEl.style.position = 'absolute';
+            warnEl.style.top = '100%';
+            warnEl.style.left = '0';
+            warnEl.style.right = '0';
+            warnEl.style.zIndex = '10';
+            warnEl.style.fontSize = '0.72rem';
+            warnEl.style.lineHeight = '1.25';
+            container.appendChild(warnEl);
+        }
+
+        const currentRow = container.closest('tr');
+        const warnings = [];
+        selectedIds.forEach(uid => {
+            const opt = Array.from(options).find(o => String(o.dataset.id) === String(uid));
+            const userName = opt ? (opt.dataset.display || opt.dataset.name || 'User') : 'User';
+            const linkedCustomers = [];
+            document.querySelectorAll('tbody tr').forEach(row => {
+                if (currentRow && row === currentRow) return;
+                const rowHidden = row.querySelector('.user-multi-hidden-ids');
+                if (!rowHidden || !rowHidden.value) return;
+                const rowIds = rowHidden.value.split(',').map(x => x.trim()).filter(Boolean);
+                if (rowIds.includes(String(uid))) {
+                    const custInput = row.querySelector('input[name="customer_name"]');
+                    const custName = (custInput ? custInput.value : (row.children[1]?.textContent || '')).trim();
+                    if (custName && !linkedCustomers.includes(custName)) {
+                        linkedCustomers.push(custName);
+                    }
+                }
+            });
+            if (linkedCustomers.length > 0) {
+                warnings.push(`<strong>${userName}</strong> already linked with: ${linkedCustomers.join(', ')}`);
+            }
+        });
+
+        if (warnings.length > 0) {
+            warnEl.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i>${warnings.join(' | ')}`;
+            warnEl.classList.remove('d-none');
+        } else {
+            warnEl.innerHTML = '';
+            warnEl.classList.add('d-none');
+        }
+    }
+
     function toggleOption(opt) {
         const id = String(opt.dataset.id);
         let selectedIds = getSelectedIds();
@@ -838,6 +886,7 @@ function initMultiSelect(container, draftStorageKey, addNewUserUrl) {
         hiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
         trigger.classList.remove('is-invalid');
         updateDisplay();
+        updateDuplicateUserWarning(selectedIds);
     }
 
     trigger.addEventListener('click', function(e) {

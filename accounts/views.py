@@ -10,7 +10,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from customers.models import Customer
+from customers.models import Customer, Region
 from suppliers.models import Supplier
 from dpr.models import DPR
 from products.models import CustomerProduct, SupplierProduct, ProductType, ProductTypeSpecField
@@ -18,7 +18,7 @@ from rfq.models import RFQ, RFQProduct, RFQSupplierPrice, RFQQuotation, RFQEmail
 from .email_services import send_threaded_rfq_email, sync_rfq_inbox, check_customer_email_match
 from django.http import HttpResponse, JsonResponse, Http404
 from django.db import transaction
-from django.db.models import Sum, Case, When, Value, IntegerField, Q, Prefetch
+from django.db.models import Sum, Case, When, Value, IntegerField, Q, Prefetch, Count
 from django.db.models.functions import Coalesce
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
@@ -2386,6 +2386,65 @@ def _resequence_product_type_fields(product_type):
             f.save(update_fields=['sort_order'])
 
 
+@role_required('ADMIN', 'SALES')
+def region_details(request):
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        region_id = request.POST.get('region_id')
+        name = request.POST.get('name', '').strip()
+        state_code = request.POST.get('state_code', '').strip().upper()
+
+        if action in ('add', 'edit'):
+            region = get_object_or_404(Region, pk=region_id) if region_id else None
+            if not name:
+                messages.error(request, 'Region name is required.')
+                return redirect('region_details')
+
+            duplicate = Region.objects.filter(name__iexact=name)
+            if region:
+                duplicate = duplicate.exclude(pk=region.pk)
+            if duplicate.exists():
+                messages.error(request, f'Region "{name}" already exists.')
+                return redirect('region_details')
+
+            if region:
+                if region.name != name and Customer.objects.filter(region=region.name).exists():
+                    messages.error(request, f'Cannot rename "{region.name}" because customers are using it.')
+                    return redirect('region_details')
+                region.name = name
+                region.state_code = state_code
+                region.save()
+                messages.success(request, f'Region "{name}" updated.')
+            else:
+                Region.objects.create(name=name, state_code=state_code)
+                messages.success(request, f'Region "{name}" added.')
+            return redirect('region_details')
+
+        if action == 'delete':
+            region = get_object_or_404(Region, pk=region_id)
+            if Customer.objects.filter(region=region.name).exists():
+                messages.error(request, f'Cannot delete "{region.name}" because customers are using it.')
+            else:
+                region.delete()
+                messages.success(request, f'Region "{region.name}" deleted.')
+            return redirect('region_details')
+
+    regions = list(Region.objects.all())
+    customer_counts = dict(
+        Customer.objects.exclude(Q(region__isnull=True) | Q(region=''))
+        .values_list('region')
+        .annotate(total=Count('id'))
+    )
+    for region in regions:
+        region.customer_count = customer_counts.get(region.name, 0)
+
+    return render(request, 'region_details.html', {
+        'regions': regions,
+        'region_count': len(regions),
+        'linked_customer_count': sum(customer_counts.values()),
+    })
+
+
 @role_required('ADMIN', 'PURCHASE')
 def product_type_master(request):
     if request.method == 'POST':
@@ -4642,7 +4701,7 @@ def _validate_master_phone(phone_number):
 
 
 def _validate_customer_region(region):
-    if region not in ('Chennai', 'Hosur', 'Coimbatore'):
+    if not region or not Region.objects.filter(name__iexact=region).exists():
         return 'Region is required.'
     return None
 
@@ -4909,11 +4968,18 @@ def customer_details(request):
         'product_specifications_param': request.GET.get('product_specifications_param', '').strip(),
     }
 
+    region_names = list(Region.objects.order_by('name').values_list('name', flat=True))
+    used_region_names = set(
+        Customer.objects.exclude(Q(region__isnull=True) | Q(region='')).values_list('region', flat=True)
+    )
+    region_options = region_names + sorted(r for r in used_region_names if r not in region_names)
+
     return render(request, 'customer_details.html', {
         'customers': customers,
         'user_details_list': user_details_list,
         'search_query': search_query,
-        'prefill_data': prefill_data
+        'prefill_data': prefill_data,
+        'region_options': region_options
     })
 
 
@@ -5623,14 +5689,24 @@ def rfq_details(request):
                 for email in re.split(r'[;,]', customer_email)
                 if email.strip()
             ]
+            cc_emails = [
+                email.strip()
+                for email in re.split(r'[;,]', request.POST.get('cc_emails', ''))
+                if email.strip()
+            ]
+            bcc_emails = [
+                email.strip()
+                for email in re.split(r'[;,]', request.POST.get('bcc_emails', ''))
+                if email.strip()
+            ]
             if not customer_emails:
                 messages.error(request, 'Customer email is required to send quotation email.')
                 return redirect('rfq_details')
-            for email_address in customer_emails:
+            for email_address in customer_emails + cc_emails + bcc_emails:
                 try:
                     validate_email(email_address)
                 except ValidationError:
-                    messages.error(request, f'Enter a valid customer email address: {email_address}')
+                    messages.error(request, f'Enter a valid email address: {email_address}')
                     return redirect('rfq_details')
             if not quotation_email_subject or not quotation_email_body:
                 messages.error(request, 'Email subject and body are required.')
@@ -5745,6 +5821,8 @@ def rfq_details(request):
                     subject=quotation_email_subject,
                     body=quotation_email_body,
                     to_emails=customer_emails,
+                    cc_emails=cc_emails,
+                    bcc_emails=bcc_emails,
                     attachments=attachments_to_send
                 )
 

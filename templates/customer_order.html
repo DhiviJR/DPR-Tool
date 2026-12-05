@@ -8,7 +8,7 @@
 
         <h4 class="mb-0">Customer Order Details</h4>
 
-        <a href="javascript:history.back()" class="btn btn-outline-light btn-sm">
+        <a href="javascript:history.back()" id="customerOrderBackBtn" class="btn btn-outline-light btn-sm">
             <i class="bi bi-arrow-left me-1"></i>Back
         </a>
 
@@ -32,6 +32,7 @@
 
         <form method="POST"
               id="customerOrderForm"
+              data-draft-disabled="{% if dpr or is_edit %}1{% else %}0{% endif %}"
               enctype="multipart/form-data">
 
             {% csrf_token %}
@@ -62,6 +63,8 @@
                     <select class="form-control"
                             name="region"
                             id="regionDropdown"
+                            data-add-new-url="{% url 'region_details' %}"
+                            data-add-new-label="Region"
                             required>
 
                         <option value="">
@@ -97,6 +100,8 @@
                         <select class="form-control"
                                 name="customer"
                                 id="customerDropdown"
+                                data-add-new-url="{% url 'customer_details' %}"
+                                data-add-new-label="Customer"
                                 required>
 
                             <option value="">
@@ -227,7 +232,7 @@
                         </option>
 
                         <option value="Mail Confirmation" {% if dpr and dpr.confirmation_type == 'Mail Confirmation' %}selected{% endif %}>
-                            Mail Confirmation
+                            Purchase Request (Authorised)
                         </option>
 
                     </select>
@@ -282,14 +287,15 @@
                 <div class="col-md-4 mb-3">
 
                     <label class="form-label" id="poDateLabel">
-                        PO Date
+                        PO Date *
                     </label>
 
                     <input type="date"
                            class="form-control"
                            name="po_date"
                            id="poDateInput"
-                           value="{% if dpr and dpr.po_date %}{{ dpr.po_date|date:'Y-m-d' }}{% endif %}">
+                           value="{% if dpr and dpr.po_date %}{{ dpr.po_date|date:'Y-m-d' }}{% endif %}"
+                           required>
 
                 </div>
 
@@ -314,13 +320,14 @@
                 <div class="col-md-4 mb-3">
 
                     <label class="form-label">
-                        PO Attachment
+                        PO Attachment *
                     </label>
 
                     <input type="file"
                            multiple
                            class="form-control"
-                           name="po_attachment">
+                           name="po_attachment"
+                           {% if not dpr or not dpr.po_attachment %}required{% endif %}>
                     {% if dpr and dpr.po_attachment %}
                     <small class="text-muted d-block mt-1">
                         Current: <a href="{{ dpr.po_attachment.url }}" target="_blank">{{ dpr.po_attachment.name|slice:'-40:' }}</a>
@@ -603,7 +610,7 @@ function updatePoNumberVisibility() {
         if (confirmation === 'Mail Confirmation') {
             poDateLabel.textContent = 'Mail Date';
         } else {
-            poDateLabel.textContent = 'PO Date';
+            poDateLabel.textContent = 'PO Date *';
         }
     }
 
@@ -1722,6 +1729,255 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 </script>
 
+<script>
+/* Intermediate save for "Add DPR" (Customer Order). An unfinished entry is kept
+   in the browser so a refresh, an accidental tab close or a power cut does not
+   lose it; it is restored (and the product rows rebuilt) when the page reopens. */
+(function () {
+    var form = document.getElementById('customerOrderForm');
+    if (!form) return;
+    if (form.getAttribute('data-draft-disabled') === '1') return;
+
+    var KEY = 'dpr_customer_order_draft_v1_u' + '{{ request.user.id|default:"anon"|escapejs }}';
+    var MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+    var saveTimer = null;
+    var submitted = false;
+    var restoring = false;
+
+    function getStore() {
+        try {
+            var probe = '__dpr_co_draft_probe__';
+            window.localStorage.setItem(probe, '1');
+            window.localStorage.removeItem(probe);
+            return window.localStorage;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    function valOf(id) {
+        var el = byId(id);
+        return el ? el.value : '';
+    }
+
+    function fieldValue(name) {
+        var el = form.querySelector('[name="' + name + '"]');
+        return el ? el.value : '';
+    }
+
+    function setFieldValue(name, value) {
+        var el = form.querySelector('[name="' + name + '"]');
+        if (el && value !== undefined && value !== null) el.value = value;
+    }
+
+    function collectRows() {
+        var rows = [];
+        document.querySelectorAll('#productTable tbody tr').forEach(function (tr) {
+            function f(sel) {
+                var el = tr.querySelector(sel);
+                return el ? el.value : '';
+            }
+            rows.push({
+                product_name: f('[name="product_name[]"]'),
+                product_type: f('[name="product_type[]"]'),
+                quantity: f('[name="quantity[]"]'),
+                mes_rate_per_unit: f('[name="mes_rate_per_unit[]"]'),
+                remarks: f('[name="remarks[]"]'),
+                product_specifications: f('[name="product_specifications[]"]')
+            });
+        });
+        return rows;
+    }
+
+    function buildDraft() {
+        return {
+            saved_at: Date.now(),
+            region: valOf('regionDropdown'),
+            customer: valOf('customerDropdown'),
+            quotation_number: valOf('quotationNumberInput'),
+            quotation_value: fieldValue('quotation_value'),
+            confirmation_type: valOf('confirmationType'),
+            po_number: valOf('poNumberInput'),
+            po_confirmation_date: valOf('poConfirmationDateInput'),
+            po_date: valOf('poDateInput'),
+            po_validity: fieldValue('po_validity'),
+            po_value: valOf('poValueInput'),
+            rows: collectRows()
+        };
+    }
+
+    function hasContent(draft) {
+        if (draft.customer || draft.region || draft.quotation_number || draft.po_number || draft.po_value) return true;
+        return (draft.rows || []).some(function (row) {
+            return (row.product_name || '').trim() !== '' ||
+                (row.quantity || '') !== '' ||
+                (row.mes_rate_per_unit || '') !== '' ||
+                (row.remarks || '').trim() !== '';
+        });
+    }
+
+    function saveDraft() {
+        if (submitted || restoring) return;
+        var store = getStore();
+        if (!store) return;
+        var draft = buildDraft();
+        try {
+            if (!hasContent(draft)) {
+                store.removeItem(KEY);
+            } else {
+                store.setItem(KEY, JSON.stringify(draft));
+            }
+        } catch (e) {}
+    }
+
+    function scheduleSave() {
+        if (submitted || restoring) return;
+        if (saveTimer) clearTimeout(saveTimer);
+        saveTimer = setTimeout(function () {
+            saveTimer = null;
+            saveDraft();
+        }, 400);
+    }
+
+    function clearDraft() {
+        var store = getStore();
+        if (!store) return;
+        try { store.removeItem(KEY); } catch (e) {}
+    }
+
+    /* Adopt a draft saved by the old shared key once, then keep drafts per user. */
+    (function migrateLegacyDraft() {
+        var store = getStore();
+        if (!store) return;
+        try {
+            if (!store.getItem(KEY)) {
+                var legacyDraft = store.getItem('dpr_customer_order_draft_v1');
+                if (legacyDraft) store.setItem(KEY, legacyDraft);
+            }
+            store.removeItem('dpr_customer_order_draft_v1');
+        } catch (e) {}
+    })();
+
+    function readDraft() {
+        var store = getStore();
+        if (!store) return null;
+        try {
+            var raw = store.getItem(KEY);
+            if (!raw) return null;
+            var draft = JSON.parse(raw);
+            if (!draft || !draft.saved_at || (Date.now() - draft.saved_at) > MAX_AGE) {
+                store.removeItem(KEY);
+                return null;
+            }
+            return draft;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function restoreDraft(draft) {
+        if (!draft) return;
+        restoring = true;
+
+        var regionSelect = byId('regionDropdown');
+        var customerSelect = byId('customerDropdown');
+
+        if (regionSelect && draft.region) {
+            regionSelect.value = draft.region;
+            regionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (customerSelect && draft.customer) {
+            var option = Array.prototype.slice.call(customerSelect.options).find(function (opt) {
+                return String(opt.value) === String(draft.customer);
+            });
+            if (option) {
+                if (regionSelect && option.dataset.region) {
+                    regionSelect.value = option.dataset.region;
+                    regionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                option.hidden = false;
+                customerSelect.value = draft.customer;
+                customerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+
+        if (draft.confirmation_type) {
+            var confirmation = byId('confirmationType');
+            if (confirmation) {
+                confirmation.value = draft.confirmation_type;
+                confirmation.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+
+        if (draft.quotation_number) setFieldValue('quotation_number', draft.quotation_number);
+        if (draft.quotation_value) setFieldValue('quotation_value', draft.quotation_value);
+        if (draft.po_number) setFieldValue('po_number', draft.po_number);
+        if (draft.po_confirmation_date) setFieldValue('po_confirmation_date', draft.po_confirmation_date);
+        if (draft.po_date) setFieldValue('po_date', draft.po_date);
+        if (draft.po_validity) setFieldValue('po_validity', draft.po_validity);
+        if (draft.po_value) setFieldValue('po_value', draft.po_value);
+
+        if (Array.isArray(draft.rows) && draft.rows.length > 0) {
+            var tbody = document.querySelector('#productTable tbody');
+            if (tbody && typeof generateProductRow === 'function') {
+                tbody.innerHTML = '';
+                draft.rows.forEach(function (row, idx) {
+                    tbody.insertAdjacentHTML('beforeend', generateProductRow(idx, {
+                        product_name: row.product_name,
+                        product_type: row.product_type,
+                        quantity: row.quantity,
+                        mes_rate_per_unit: row.mes_rate_per_unit,
+                        remarks: row.remarks,
+                        product_specifications: row.product_specifications
+                    }));
+                });
+                if (typeof renumberProductRows === 'function') renumberProductRows();
+                if (typeof calculateTotals === 'function') calculateTotals();
+            }
+        }
+
+        restoring = false;
+    }
+
+    // Leaving through Back (Cancel) drops the unfinished entry, so it is not resumed.
+    var backBtn = document.getElementById('customerOrderBackBtn');
+    if (backBtn) {
+        backBtn.addEventListener('click', clearDraft);
+    }
+
+    form.addEventListener('input', scheduleSave);
+    form.addEventListener('change', scheduleSave);
+    document.getElementById('addRow')?.addEventListener('click', scheduleSave);
+
+    // Clear the draft only when the form actually leaves the page (successful POST).
+    form.addEventListener('submit', function (e) {
+        if (!e.defaultPrevented) submitted = true;
+    });
+    window.addEventListener('pagehide', function () {
+        if (submitted) clearDraft();
+    });
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if (form.getAttribute('data-draft-disabled') === '1') return;
+
+        // A deep link (from an email, quotation, etc.) carries its own prefill.
+        var params = new URLSearchParams(window.location.search);
+        var hasPrefill = params.get('from_email_id') || params.get('add_po') === '1' ||
+            params.get('products_json') || params.get('customer_id') || params.get('quotation_number');
+        if (hasPrefill) return;
+
+        var draft = readDraft();
+        if (!draft) return;
+        restoreDraft(draft);
+    });
+})();
+</script>
+
 <!-- CUSTOMER MODAL -->
 <div class="modal fade" id="customerModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -1742,7 +1998,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">Region <span class="text-danger">*</span></label>
-                        <select id="customerRegion" class="form-select form-select-sm">
+                        <select id="customerRegion" class="form-select form-select-sm" data-add-new-url="{% url 'region_details' %}" data-add-new-label="Region">
                             <option value="">Select Region</option>
                             <option value="Chennai">Chennai</option>
                             <option value="Hosur">Hosur</option>

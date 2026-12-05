@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="{% static 'css/dpr-theme.css' %}?v=8" rel="stylesheet">
+    <link href="{% static 'css/dpr-theme.css' %}?v=9" rel="stylesheet">
     {% block extra_head %}{% endblock %}
 </head>
 <body class="dpr-app">
@@ -75,13 +75,14 @@
                 {% endif %}
                 {% if can_view_masters or can_view_customer_details %}
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle dpr-nav-link {% if request.resolver_match.url_name == 'customer_details' or request.resolver_match.url_name == 'supplier_details' or request.resolver_match.url_name == 'user_details' or request.resolver_match.url_name == 'product_type_master' %}active{% endif %}"
+                    <a class="nav-link dropdown-toggle dpr-nav-link {% if request.resolver_match.url_name == 'customer_details' or request.resolver_match.url_name == 'region_details' or request.resolver_match.url_name == 'supplier_details' or request.resolver_match.url_name == 'user_details' or request.resolver_match.url_name == 'product_type_master' %}active{% endif %}"
                        href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
                         Masters
                     </a>
                     <ul class="dropdown-menu">
                         {% if can_view_customer_details or is_admin %}
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'customer_details' %}active{% endif %}" href="{% url 'customer_details' %}">Customer Details</a></li>
+                        <li><a class="dropdown-item {% if request.resolver_match.url_name == 'region_details' %}active{% endif %}" href="{% url 'region_details' %}">Region Details</a></li>
                         {% endif %}
                         {% if can_view_masters or is_admin %}
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'supplier_details' %}active{% endif %}" href="{% url 'supplier_details' %}">Supplier Details</a></li>
@@ -544,6 +545,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="{% static 'js/dpr-searchable-select.js' %}?v=1"></script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>

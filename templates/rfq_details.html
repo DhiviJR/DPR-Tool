@@ -145,10 +145,6 @@
                 </div>
                 <div class="modal-body rfq-modal-body">
                     <div id="rfqModalAlertContainer">
-                        <div id="rfqUserNotFoundNotice" class="alert alert-warning alert-dismissible py-2 px-3 mb-3 d-none" role="alert">
-                            <i class="bi bi-exclamation-triangle-fill me-2"></i>User not found for this customer. Showing all users from User Masters.
-                            <button type="button" class="btn-close py-2" aria-label="Close" onclick="document.getElementById('rfqUserNotFoundNotice').classList.add('d-none')"></button>
-                        </div>
                         {% if messages %}
                             {% for message in messages %}
                             <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show mb-3" role="alert">
@@ -159,7 +155,7 @@
                             {% endfor %}
                         {% endif %}
                     </div>
-                    <div class="row g-3 align-items-end">
+                    <div class="row g-3 align-items-start">
                         <div class="col-lg-2">
                             <label class="form-label">RFQ No</label>
                             <input type="text" class="form-control" id="rfqNoDisplay" value="{{ next_rfq_no|default:'Auto Generated' }}" readonly>
@@ -170,7 +166,7 @@
                         </div>
                         <div class="col-lg-2">
                             <label class="form-label">Region *</label>
-                            <select id="rfqRegion" class="form-select" required>
+                            <select id="rfqRegion" class="form-select" data-add-new-url="{% url 'region_details' %}" data-add-new-label="Region" required>
                                 <option value="">Select Region</option>
                                 <option value="Chennai">Chennai</option>
                                 <option value="Hosur">Hosur</option>
@@ -179,7 +175,7 @@
                         </div>
                         <div class="col-lg-3">
                             <label class="form-label">Customer *</label>
-                            <select name="customer_id" id="rfqCustomer" class="form-select" required>
+                            <select name="customer_id" id="rfqCustomer" class="form-select" data-add-new-url="{% url 'customer_details' %}" data-add-new-label="Customer" required>
                                 <option value="">Select Customer</option>
                                 {% for customer in customers %}
                                 <option value="{{ customer.id }}" 
@@ -220,6 +216,12 @@
                                         <div class="text-muted small px-2 py-1">Please select a customer first</div>
                                     </div>
                                 </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-3 offset-lg-9 d-none" id="rfqUserNotFoundNotice" role="status">
+                            <div class="d-inline-flex align-items-start gap-1 rounded-2 px-2 py-1" style="font-size: 0.7rem; line-height: 1.3; color: #7a4b00; background: #fff6e5; border: 1px solid #ffe2b0;">
+                                <i class="bi bi-info-circle-fill flex-shrink-0" style="font-size: 0.68rem; margin-top: 2px;"></i>
+                                <span>User not found for this customer &mdash; showing all users from User Masters.</span>
                             </div>
                         </div>
                         <div class="col-lg-4">
@@ -729,24 +731,27 @@
                             </form>
                         </td>
                         <td data-sort-value="send email" class="text-nowrap" style="min-width: 230px;">
-                            <div class="d-flex align-items-center gap-2 flex-nowrap">
-                                <button type="button"
-                                        class="btn btn-outline-primary btn-sm rfq-send-quotation-email-btn text-nowrap"
-                                        data-rfq-id="{{ rfq.id }}"
-                                        data-rfq-no="{{ rfq.rfq_no }}"
-                                        data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
-                                        {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
-                                    <i class="bi bi-envelope-plus me-1"></i>New Email
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-dark btn-sm rfq-email-chain-btn text-nowrap d-inline-flex align-items-center gap-1"
-                                        data-rfq-id="{{ rfq.id }}"
-                                        data-rfq-no="{{ rfq.rfq_no }}">
-                                    <i class="bi bi-reply-all me-1"></i>Reply Email
-                                    {% if rfq.email_count %}
-                                    <span class="badge bg-secondary rounded-pill ms-1">{{ rfq.email_count }}</span>
-                                    {% endif %}
-                                </button>
+                            <div class="d-flex flex-column align-items-center">
+                                <div class="d-flex align-items-center justify-content-center gap-2 flex-nowrap">
+                                    <button type="button"
+                                            class="btn btn-outline-primary btn-sm rfq-send-quotation-email-btn text-nowrap"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
+                                            {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
+                                        <i class="bi bi-envelope-plus me-1"></i>New Email
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-outline-dark btn-sm rfq-email-chain-btn text-nowrap d-inline-flex align-items-center gap-1"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}">
+                                        <i class="bi bi-reply-all me-1"></i>Reply Email
+                                        {% if rfq.email_count %}
+                                        <span class="badge bg-secondary rounded-pill ms-1">{{ rfq.email_count }}</span>
+                                        {% endif %}
+                                    </button>
+                                </div>
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.1;">Prepare quotation and send mail</div>
                             </div>
                         </td>
                     </tr>
@@ -1020,16 +1025,23 @@
 
 <div class="modal fade" id="quotationEmailModal" tabindex="-1" aria-labelledby="quotationEmailModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <div class="modal-content">
+        <div class="modal-content border-0 shadow-lg overflow-hidden">
             <form method="post" enctype="multipart/form-data" id="quotationEmailForm">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="send_email">
                 <input type="hidden" name="rfq_id" id="quotationEmailRfqId">
                 <input type="hidden" name="selected_quotation_id" id="quotationEmailSelectedQuotationId">
                 <div id="quotationEmailProductInputs"></div>
-                <div class="modal-header">
-                    <h5 class="modal-title" id="quotationEmailModalLabel">Send Quotation Email</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <div class="modal-header py-2 px-3" style="background: #1e293b; color: #fff;">
+                    <h5 class="modal-title fs-6 fw-bold" id="quotationEmailModalLabel">
+                        <i class="bi bi-envelope-paper me-2"></i>Send Quotation Email
+                    </h5>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm text-white p-1" id="maximizeQuotationEmailBtn" title="Toggle Fullscreen" onclick="const dlg = document.querySelector('#quotationEmailModal .modal-dialog'); const ic = this.querySelector('i'); if(dlg){ dlg.classList.toggle('modal-fullscreen'); const isFs = dlg.classList.contains('modal-fullscreen'); if(ic){ ic.className = isFs ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen'; } }">
+                            <i class="bi bi-arrows-fullscreen"></i>
+                        </button>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
                 </div>
                 <div class="modal-body">
                     <div class="row g-3">
@@ -1041,6 +1053,14 @@
                         <div class="col-md-6">
                             <label class="form-label">Subject *</label>
                             <input type="text" name="quotation_email_subject" id="quotationEmailSubject" class="form-control" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">CC</label>
+                            <input type="text" name="cc_emails" id="quotationEmailCc" class="form-control" placeholder="cc1@example.com, cc2@example.com">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">BCC</label>
+                            <input type="text" name="bcc_emails" id="quotationEmailBcc" class="form-control" placeholder="bcc1@example.com, bcc2@example.com">
                         </div>
                         <div class="col-12">
                             <label class="form-label">Email Body *</label>
@@ -1739,6 +1759,16 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
         return;
     }
 
+    for (const r of rows) {
+        const profitEl = r.querySelector('.prepare-quote-mes-profit');
+        const profitVal = parseFloat(profitEl?.value);
+        if (!profitEl || profitEl.value.trim() === '' || isNaN(profitVal)) {
+            alert('Profit % is mandatory for all products.');
+            if (profitEl) profitEl.focus();
+            return;
+        }
+    }
+
     const btn = this;
     const originalText = btn.innerHTML;
     btn.disabled = true;
@@ -1795,6 +1825,7 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
         const snapshotPayload = extractPrepareQuotationSnapshot(form);
         const finalQuoteNo = quoteNo || filename.replace(/\.pdf$/i, '').replace(/_/g, '/');
         updateTableAttachment(rfqId, quoteId, finalQuoteNo, snapshotPayload);
+        clearQuotationDraft();
 
         const quoteNoEl = document.getElementById('docQuoteNo');
         if (quoteNoEl) quoteNoEl.textContent = finalQuoteNo;
@@ -1935,8 +1966,8 @@ function addPrepareQuotationRow(product, rate, supplierValue, supplierPriceId = 
         </td>
         <td class="align-top">
             <div class="d-flex align-items-center gap-1 mb-1">
-                <span class="small text-muted" style="font-size:0.72rem;">Profit %:</span>
-                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="" placeholder="0%" style="width: 70px; font-size:0.78rem;">
+                <span class="small text-muted" style="font-size:0.72rem;">Profit % <span class="text-danger">*</span>:</span>
+                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="" placeholder="0%" style="width: 70px; font-size:0.78rem;" required>
             </div>
             <div class="d-flex align-items-center gap-1">
                 <span class="small fw-semibold" style="font-size:0.72rem;">Rate (₹):</span>
@@ -2418,6 +2449,16 @@ if (prepareQuoteFormEl) {
             return;
         }
 
+        for (const r of rows) {
+            const profitEl = r.querySelector('.prepare-quote-mes-profit');
+            const profitVal = parseFloat(profitEl?.value);
+            if (!profitEl || profitEl.value.trim() === '' || isNaN(profitVal)) {
+                alert('Profit % is mandatory for all products.');
+                if (profitEl) profitEl.focus();
+                return;
+            }
+        }
+
         const productIds = [];
         const supplierPriceIds = [];
         const mesRates = [];
@@ -2460,6 +2501,7 @@ if (prepareQuoteFormEl) {
                 const quoteId = response.headers.get('X-Quotation-Id');
                 const quoteNo = response.headers.get('X-Quotation-Number') || getDynamicQuotationNumber(rfq, hasSentEmail);
                 updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload);
+                clearQuotationDraft();
             }
         })
         .catch(err => console.warn('Background quotation update failed:', err));
@@ -3051,6 +3093,16 @@ document.addEventListener('DOMContentLoaded', function () {
         rowCountId: '#rfqRowCount',
         rowSelector: 'tr[data-rfq-id]'
     });
+
+    // Deep link support: /rfq/?rfq_no=RFQ-2026-0001 filters the list to that RFQ.
+    const rfqNoParam = new URLSearchParams(window.location.search).get('rfq_no');
+    if (rfqNoParam) {
+        const rfqSearchInput = document.getElementById('rfqSearch');
+        if (rfqSearchInput) {
+            rfqSearchInput.value = rfqNoParam;
+            rfqSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
 });
 
 function getRfqProductTypeOptions(selectedValue = '') {
@@ -3464,13 +3516,56 @@ function setRfqProductRows(products) {
 
 let isSwitchingRfqModal = false;
 
+/* Unsaved RFQ drafts live in localStorage (not sessionStorage) so they survive a
+   reload, an accidental tab close, a browser restart or a power cut. */
+const RFQ_DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const RFQ_DRAFT_STORAGE = (function () {
+    try {
+        const probe = '__dpr_draft_probe__';
+        window.localStorage.setItem(probe, '1');
+        window.localStorage.removeItem(probe);
+        return window.localStorage;
+    } catch (e) {
+        try { return window.sessionStorage; } catch (e2) { return null; }
+    }
+})();
+
+/* Drafts are per user: several people sign in on the same machine, so an
+   unfinished form must only ever be restored for the user who typed it. */
+const RFQ_DRAFT_UID = '{{ request.user.id|default:"anon"|escapejs }}';
+const RFQ_MODAL_STATE_KEY = 'dpr_rfq_modal_state_u' + RFQ_DRAFT_UID;
+const RFQ_DRAFT_KEY = 'dpr_rfq_draft_u' + RFQ_DRAFT_UID;
+
+/* Move drafts saved by the old (shared, non per-user) keys to this user's keys. */
+(function migrateLegacyRfqDraft() {
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        if (!RFQ_DRAFT_STORAGE.getItem(RFQ_DRAFT_KEY)) {
+            const legacyDraft = RFQ_DRAFT_STORAGE.getItem('dpr_rfq_draft');
+            if (legacyDraft) RFQ_DRAFT_STORAGE.setItem(RFQ_DRAFT_KEY, legacyDraft);
+        }
+        if (!RFQ_DRAFT_STORAGE.getItem(RFQ_MODAL_STATE_KEY)) {
+            const legacyState = RFQ_DRAFT_STORAGE.getItem('dpr_rfq_modal_state');
+            if (legacyState) RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, legacyState);
+        }
+        RFQ_DRAFT_STORAGE.removeItem('dpr_rfq_draft');
+        RFQ_DRAFT_STORAGE.removeItem('dpr_rfq_modal_state');
+    } catch (e) {}
+})();
+
 function markRfqModalOpen(mode = 'add', id = '') {
-    sessionStorage.setItem('dpr_rfq_modal_state', JSON.stringify({ mode: mode, id: id }));
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, JSON.stringify({ mode: mode, id: id }));
+    } catch (e) {}
 }
 
 function clearRfqModalState() {
-    sessionStorage.removeItem('dpr_rfq_modal_state');
-    sessionStorage.removeItem('dpr_rfq_draft');
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.removeItem(RFQ_MODAL_STATE_KEY);
+        RFQ_DRAFT_STORAGE.removeItem(RFQ_DRAFT_KEY);
+    } catch (e) {}
 }
 
 function getRfqProductsFromForm() {
@@ -3518,6 +3613,7 @@ function saveRfqDraft() {
     if (action !== 'add') return;
 
     const draft = {
+        saved_at: Date.now(),
         mail_date: document.getElementById('rfqMailDate')?.value || '',
         region: document.getElementById('rfqRegion')?.value || '',
         customer_id: document.getElementById('rfqCustomer')?.value || '',
@@ -3527,8 +3623,11 @@ function saveRfqDraft() {
         customer_user_ids: document.getElementById('rfqCustomerUserIds')?.value || '',
         products: getRfqProductsFromForm()
     };
-    sessionStorage.setItem('dpr_rfq_draft', JSON.stringify(draft));
-    sessionStorage.setItem('dpr_rfq_modal_state', JSON.stringify({ mode: 'add' }));
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.setItem(RFQ_DRAFT_KEY, JSON.stringify(draft));
+        RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, JSON.stringify({ mode: 'add' }));
+    } catch (e) {}
 }
 
 function restoreRfqDraft(draft) {
@@ -3541,6 +3640,7 @@ function restoreRfqDraft(draft) {
         const regionSelect = document.getElementById('rfqRegion');
         if (regionSelect) {
             regionSelect.value = draft.region;
+            regionSelect.dispatchEvent(new Event('change', { bubbles: true }));
             filterRfqCustomersByRegion();
         }
     }
@@ -3548,6 +3648,7 @@ function restoreRfqDraft(draft) {
         const customerSelect = document.getElementById('rfqCustomer');
         if (customerSelect) {
             customerSelect.value = draft.customer_id;
+            customerSelect.dispatchEvent(new Event('change', { bubbles: true }));
             syncRfqCustomerAddress();
             if (draft.customer_users) {
                 const desired = draft.customer_users.split(',').map(s => s.trim().toLowerCase());
@@ -4439,7 +4540,7 @@ document.addEventListener('DOMContentLoaded', function () {
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
         }
     } else {
-        const savedModalStateStr = sessionStorage.getItem('dpr_rfq_modal_state');
+        const savedModalStateStr = RFQ_DRAFT_STORAGE ? RFQ_DRAFT_STORAGE.getItem(RFQ_MODAL_STATE_KEY) : null;
         if (savedModalStateStr) {
             try {
                 const savedState = JSON.parse(savedModalStateStr);
@@ -4452,15 +4553,21 @@ document.addEventListener('DOMContentLoaded', function () {
                         clearRfqModalState();
                     }
                 } else if (savedState && savedState.mode === 'add') {
-                    resetRfqForm();
-                    const draftStr = sessionStorage.getItem('dpr_rfq_draft');
-                    if (draftStr) {
-                        try {
-                            const draft = JSON.parse(draftStr);
-                            restoreRfqDraft(draft);
-                        } catch(e) {}
+                    const draftStr = RFQ_DRAFT_STORAGE ? RFQ_DRAFT_STORAGE.getItem(RFQ_DRAFT_KEY) : null;
+                    let draft = null;
+                    try {
+                        draft = draftStr ? JSON.parse(draftStr) : null;
+                    } catch(e) {
+                        draft = null;
                     }
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('addRfqModal')).show();
+                    if (!draft || !draft.saved_at || (Date.now() - draft.saved_at) > RFQ_DRAFT_MAX_AGE) {
+                        // Nothing (or nothing fresh) left to restore - do not pop an empty form.
+                        clearRfqModalState();
+                    } else {
+                        resetRfqForm();
+                        restoreRfqDraft(draft);
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('addRfqModal')).show();
+                    }
                 }
             } catch(e) {
                 clearRfqModalState();
@@ -5641,6 +5748,191 @@ document.addEventListener('DOMContentLoaded', function() {
 // ============================================================
 // End Email Chain Modal
 // ============================================================
+
+// ============================================================
+// Intermediate save for the quotation document being prepared.
+// Unsaved quotation edits (rates, profit, qty, delivery time, terms) are kept
+// in the browser so a refresh, an accidental tab close or a power cut does not
+// lose them. The modal is reopened with those edits when the page is loaded again.
+// ============================================================
+const QUOTATION_DRAFT_KEY = 'dpr_quotation_draft_v1_u' + '{{ request.user.id|default:"anon"|escapejs }}';
+const QUOTATION_DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/* Keep quotation drafts per user as well, and adopt the old shared draft once. */
+(function migrateLegacyQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try {
+        if (!store.getItem(QUOTATION_DRAFT_KEY)) {
+            const legacyDraft = store.getItem('dpr_quotation_draft_v1');
+            if (legacyDraft) store.setItem(QUOTATION_DRAFT_KEY, legacyDraft);
+        }
+        store.removeItem('dpr_quotation_draft_v1');
+    } catch (e) {}
+})();
+
+function quotationDraftStorage() {
+    try {
+        const probe = '__dpr_q_draft_probe__';
+        window.localStorage.setItem(probe, '1');
+        window.localStorage.removeItem(probe);
+        return window.localStorage;
+    } catch (e) {
+        return null;
+    }
+}
+
+function clearQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try { store.removeItem(QUOTATION_DRAFT_KEY); } catch (e) {}
+}
+
+function collectQuotationDraft() {
+    const form = document.getElementById('prepareQuotationForm');
+    if (!form || !form.dataset.rfqId) return null;
+
+    const rows = [];
+    form.querySelectorAll('#prepareQuotationTable tbody tr').forEach(tr => {
+        const productId = tr.querySelector('input[name="product_ids"]')?.value || '';
+        if (!productId) return;
+        rows.push({
+            product_id: productId,
+            supplier_price_id: tr.querySelector('input[name="supplier_price_ids"]')?.value || '',
+            mes_rate: tr.querySelector('.prepare-quote-mes-rate')?.value ?? '',
+            profit: tr.querySelector('.prepare-quote-mes-profit')?.value ?? '',
+            quantity: tr.querySelector('.prepare-quote-qty')?.value ?? '',
+            unit: tr.querySelector('.prepare-quote-unit')?.value ?? ''
+        });
+    });
+    if (rows.length === 0) return null;
+
+    return {
+        saved_at: Date.now(),
+        rfq_id: form.dataset.rfqId,
+        mode: form.dataset.mode || 'new',
+        has_sent_email: form.dataset.hasSentEmail === 'true',
+        delivery_weeks: document.getElementById('deliveryWeeksInput')?.value ?? '',
+        installation_charge: document.getElementById('installationChargeInput')?.value ?? '',
+        user_detail_id: document.getElementById('docUserDetailSelect')?.value || '',
+        custom_terms: Array.from(document.querySelectorAll('#termsListContainer .prepare-quote-term-input')).map(i => i.value),
+        rows: rows
+    };
+}
+
+function saveQuotationDraft() {
+    const modalEl = document.getElementById('prepareQuotationModal');
+    if (!modalEl || !modalEl.classList.contains('show')) return;
+    const draft = collectQuotationDraft();
+    if (!draft) return;
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try { store.setItem(QUOTATION_DRAFT_KEY, JSON.stringify(draft)); } catch (e) {}
+}
+
+let quotationDraftTimer = null;
+function scheduleQuotationDraftSave() {
+    if (quotationDraftTimer) clearTimeout(quotationDraftTimer);
+    quotationDraftTimer = setTimeout(function () {
+        quotationDraftTimer = null;
+        saveQuotationDraft();
+    }, 400);
+}
+
+document.getElementById('prepareQuotationForm')?.addEventListener('input', scheduleQuotationDraftSave);
+document.getElementById('prepareQuotationForm')?.addEventListener('change', scheduleQuotationDraftSave);
+
+function applyQuotationDraft(draft) {
+    const form = document.getElementById('prepareQuotationForm');
+    if (!form || !draft) return;
+
+    const domRows = Array.from(form.querySelectorAll('#prepareQuotationTable tbody tr'));
+    (draft.rows || []).forEach(saved => {
+        const tr = domRows.find(r => (r.querySelector('input[name="product_ids"]')?.value || '') === String(saved.product_id));
+        if (!tr) return;
+
+        const qtyInput = tr.querySelector('.prepare-quote-qty');
+        const unitInput = tr.querySelector('.prepare-quote-unit');
+        const rateInput = tr.querySelector('.prepare-quote-mes-rate');
+        const profitInput = tr.querySelector('.prepare-quote-mes-profit');
+
+        if (qtyInput && saved.quantity !== '' && saved.quantity !== null) qtyInput.value = saved.quantity;
+        if (unitInput && saved.unit) unitInput.value = saved.unit;
+
+        if (rateInput && saved.mes_rate !== '' && saved.mes_rate !== null) {
+            rateInput.value = saved.mes_rate;
+            rateInput.dispatchEvent(new Event('input', { bubbles: true }));
+        } else if (profitInput && saved.profit !== '' && saved.profit !== null) {
+            profitInput.value = saved.profit;
+            profitInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    });
+
+    const dwInput = document.getElementById('deliveryWeeksInput');
+    if (dwInput && draft.delivery_weeks) dwInput.value = draft.delivery_weeks;
+
+    const icInput = document.getElementById('installationChargeInput');
+    if (icInput && draft.installation_charge !== undefined && draft.installation_charge !== null) {
+        icInput.value = draft.installation_charge;
+    }
+
+    const userSelect = document.getElementById('docUserDetailSelect');
+    if (userSelect && draft.user_detail_id) {
+        const opt = Array.from(userSelect.options).find(o => String(o.value) === String(draft.user_detail_id));
+        if (opt) {
+            opt.hidden = false;
+            opt.disabled = false;
+            userSelect.value = draft.user_detail_id;
+        }
+    }
+
+    if (Array.isArray(draft.custom_terms) && draft.custom_terms.length > 0) {
+        const rfq = (typeof rfqData !== 'undefined') ? rfqData.find(item => String(item.id) === String(draft.rfq_id)) : null;
+        if (rfq && typeof renderDefaultTerms === 'function') {
+            renderDefaultTerms(rfq, draft.custom_terms);
+        }
+    }
+
+    if (typeof updatePrepareQuotationGrandTotal === 'function') updatePrepareQuotationGrandTotal();
+    if (typeof checkProfitWarning === 'function') checkProfitWarning();
+}
+
+function restoreQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+
+    let draft = null;
+    try {
+        const raw = store.getItem(QUOTATION_DRAFT_KEY);
+        if (!raw) return;
+        draft = JSON.parse(raw);
+    } catch (e) { return; }
+
+    if (!draft || !draft.rfq_id || !draft.saved_at || (Date.now() - draft.saved_at) > QUOTATION_DRAFT_MAX_AGE) {
+        clearQuotationDraft();
+        return;
+    }
+
+    const rfq = (typeof rfqData !== 'undefined') ? rfqData.find(item => String(item.id) === String(draft.rfq_id)) : null;
+    if (!rfq) return;
+
+    // Another form is already open (e.g. an unsaved RFQ draft). Leave this one
+    // for the next visit instead of stacking two modals on top of each other.
+    if (document.querySelector('.modal.show')) return;
+
+    try {
+        const form = document.getElementById('prepareQuotationForm');
+        if (form) form.dataset.hasSentEmail = draft.has_sent_email ? 'true' : 'false';
+        openEditQuotationModal(draft.mode || 'new', rfq.id);
+        applyQuotationDraft(draft);
+    } catch (e) {
+        console.warn('Quotation draft restore failed:', e);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(restoreQuotationDraft, 300);
+});
 </script>
 {% endblock %}
 

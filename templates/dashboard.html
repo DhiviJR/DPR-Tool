@@ -1004,5 +1004,59 @@ if (supplierChartCtx) {
 }
 
 </script>
+<script>
+/* If the user was in the middle of Add RFQ, Add DPR or a quotation when the tab
+   was closed (or the browser restarted), reopen that form instead of dropping
+   them on the dashboard. Drafts are stored per user, so another user signing in
+   on the same machine never resumes someone else's unfinished entry. */
+(function () {
+    var store, session;
+    try {
+        store = window.localStorage;
+        session = window.sessionStorage;
+    } catch (e) {
+        return;
+    }
+    if (!store || !session) return;
+
+    var userId = '{{ request.user.id|default:"anon"|escapejs }}';
+    var MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+    // Only resume once per tab, so navigating back to the dashboard stays put.
+    var handledKey = 'dpr_resume_handled_u' + userId;
+    try {
+        if (session.getItem(handledKey)) return;
+        session.setItem(handledKey, '1');
+    } catch (e) {
+        return;
+    }
+
+    var candidates = [
+        { key: 'dpr_quotation_draft_v1_u' + userId, url: "{% url 'rfq_details' %}" },
+        { key: 'dpr_rfq_draft_u' + userId, url: "{% url 'rfq_details' %}" },
+        { key: 'dpr_customer_order_draft_v1_u' + userId, url: "{% url 'customer_order' %}" }
+    ];
+
+    var best = null;
+    candidates.forEach(function (item) {
+        var draft = null;
+        try {
+            var raw = store.getItem(item.key);
+            if (!raw) return;
+            draft = JSON.parse(raw);
+        } catch (e) {
+            return;
+        }
+        if (!draft || !draft.saved_at) return;
+        if ((Date.now() - draft.saved_at) > MAX_AGE) return;
+        if (!best || draft.saved_at > best.saved_at) {
+            best = { saved_at: draft.saved_at, url: item.url };
+        }
+    });
+
+    if (!best) return;
+    window.location.replace(best.url);
+})();
+</script>
 {% endblock %}
 

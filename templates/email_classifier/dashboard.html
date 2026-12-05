@@ -258,7 +258,7 @@ tr:hover .email-subject-title {
                                 {% endif %}
                             </div>
                         </td>
-                        <td class="align-top py-3 email-cell-clickable" data-bs-toggle="modal" data-bs-target="#emailDetailModal{{ record.id }}">
+                        <td class="align-top py-3">
                             <div class="mb-1">
                             {% if record.displayed_category == 'CUSTOMER_ORDER' %}
                                 <span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-cart-check me-1"></i>Purchase Order</span>
@@ -280,9 +280,19 @@ tr:hover .email-subject-title {
                             {% if record.displayed_category == 'ENQUIRY' or record.displayed_category == 'QUOTATION_REQUEST' %}
                                 <div class="mt-1">
                                     {% if record.is_added_to_rfq %}
-                                        <span class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
-                                            <i class="bi bi-check-circle-fill me-1"></i>Added to RFQ
-                                        </span>
+                                        {% if record.linked_rfq %}
+                                            <a href="{% url 'rfq_details' %}?rfq_no={{ record.linked_rfq.rfq_no|urlencode }}"
+                                               class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm text-decoration-none"
+                                               style="font-size: 0.70rem;"
+                                               onclick="event.stopPropagation();"
+                                               title="Open {{ record.linked_rfq.rfq_no }} in the RFQ list">
+                                                <i class="bi bi-check-circle-fill me-1"></i>{{ record.linked_rfq.rfq_no }}
+                                            </a>
+                                        {% else %}
+                                            <span class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
+                                                <i class="bi bi-check-circle-fill me-1"></i>Added to RFQ
+                                            </span>
+                                        {% endif %}
                                     {% else %}
                                         <span class="badge bg-danger text-white border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
                                             <i class="bi bi-exclamation-triangle-fill me-1"></i>Not Added to RFQ
@@ -292,9 +302,27 @@ tr:hover .email-subject-title {
                             {% elif record.displayed_category == 'CUSTOMER_ORDER' %}
                                 <div class="mt-1">
                                     {% if record.is_added_to_po or record.is_added_to_rfq %}
-                                        <span class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
-                                            <i class="bi bi-check-circle-fill me-1"></i>Added to PO
-                                        </span>
+                                        {% if record.linked_dpr %}
+                                            <a href="{% url 'dpr_view' %}?q={{ record.linked_dpr.serial_number|urlencode }}"
+                                               class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm text-decoration-none"
+                                               style="font-size: 0.70rem;"
+                                               onclick="event.stopPropagation();"
+                                               title="{{ record.linked_dpr_supplier_po|default:'Supplier PO' }} for {{ record.linked_dpr.serial_number }} (PO {{ record.linked_dpr.po_number|default:'-' }}) - open in DPR View">
+                                                <i class="bi bi-check-circle-fill me-1"></i>{% if record.linked_dpr_supplier_po %}{{ record.linked_dpr_supplier_po }}{% else %}{{ record.linked_dpr.po_number|default:record.linked_dpr.serial_number }}{% endif %}
+                                            </a>
+                                        {% elif record.linked_rfq %}
+                                            <a href="{% url 'rfq_details' %}?rfq_no={{ record.linked_rfq.rfq_no|urlencode }}"
+                                               class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm text-decoration-none"
+                                               style="font-size: 0.70rem;"
+                                               onclick="event.stopPropagation();"
+                                               title="Open {{ record.linked_rfq.rfq_no }} in the RFQ list">
+                                                <i class="bi bi-check-circle-fill me-1"></i>{{ record.linked_rfq.rfq_no }}
+                                            </a>
+                                        {% else %}
+                                            <span class="badge bg-success text-white border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
+                                                <i class="bi bi-check-circle-fill me-1"></i>Added to PO
+                                            </span>
+                                        {% endif %}
                                     {% else %}
                                         <span class="badge bg-warning text-dark border-0 py-0.5 px-2 rounded-pill shadow-sm" style="font-size: 0.70rem;">
                                             <i class="bi bi-exclamation-triangle-fill me-1"></i>Not Added to PO
