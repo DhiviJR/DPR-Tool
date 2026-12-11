@@ -503,6 +503,11 @@
         </a>
     </li>
     <li>
+        <a class="nav-link {% if status_filter == 'today' %}active{% endif %}" href="?status=today">
+            Today <span class="badge {% if status_filter == 'today' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.today }}</span>
+        </a>
+    </li>
+    <li>
         <a class="nav-link {% if status_filter == 'pending' %}active{% endif %}" href="?status=pending">
             Quote Pending <span class="badge {% if status_filter == 'pending' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.pending }}</span>
         </a>
@@ -542,7 +547,7 @@
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table id="rfqTable" class="table table-hover align-middle mb-0" style="min-width: 1400px;">
+            <table id="rfqTable" class="table table-hover align-middle mb-0" style="min-width: 1180px;">
                 <thead>
                     <tr>
                         <th class="sortable" data-col="0" data-sort-type="number">S.No <i class="sort-icon bi bi-arrow-down-up"></i></th>
@@ -730,8 +735,72 @@
                                 </button>
                             </form>
                         </td>
-                        <td data-sort-value="send email" class="text-nowrap" style="min-width: 230px;">
+                        <td data-sort-value="send email" class="text-nowrap" style="min-width: 190px;" {% if is_app_engineer and rfq.quotation_approval_status == 'PENDING' %}data-pending-approval-rfq-id="{{ rfq.id }}"{% endif %}>
                             <div class="d-flex flex-column align-items-center">
+                                {% if is_app_engineer %}
+                                <div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">
+                                    {% if rfq.has_sent_email %}
+                                    <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>
+                                    {% elif rfq.quotation_approval_status == 'APPROVED' %}
+                                    <button type="button"
+                                            class="btn btn-primary btn-sm rfq-send-quotation-email-btn text-nowrap fw-semibold shadow-sm"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
+                                            {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
+                                        <i class="bi bi-send me-1"></i>Send Mail
+                                    </button>
+                                    {% elif rfq.quotation_approval_status == 'PENDING' %}
+                                    <span class="badge bg-warning text-dark" style="white-space: normal; max-width: 220px;">
+                                        <i class="bi bi-hourglass-split me-1"></i>Awaiting Admin Approval
+                                    </span>
+                                    {% else %}
+                                    {% if rfq.quotation_approval_status == 'DENIED' %}
+                                    <button type="button"
+                                            class="btn btn-warning text-dark btn-sm rfq-prepare-quotation-btn text-nowrap fw-semibold"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            {% if not rfq.products.exists %}disabled{% endif %}>
+                                        <i class="bi bi-arrow-repeat me-1"></i>Revise Quotation
+                                    </button>
+                                    {% elif not rfq.quotation_prepared %}
+                                    <button type="button"
+                                            class="btn btn-outline-primary btn-sm rfq-prepare-quotation-btn text-nowrap"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            {% if not rfq.products.exists %}disabled{% endif %}>
+                                        <i class="bi bi-file-earmark-text me-1"></i>Prepare Quotation
+                                    </button>
+                                    {% endif %}
+                                    {% if rfq.quotation_prepared and rfq.quotation_approval_status == 'NONE' %}
+                                    <button type="button"
+                                            class="btn btn-success btn-sm text-nowrap js-open-send-approval-modal"
+                                            data-action="{% url 'rfq_send_for_approval' rfq.id %}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-quotations='[{% for q in rfq.quotation_records_display %}{"id":"{{ q.id }}","number":"{{ q.quotation_number|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}]'>
+                                        <i class="bi bi-check2-circle me-1"></i>Send for Approval
+                                    </button>
+                                    {% endif %}
+                                    {% endif %}
+                                </div>
+                                {% if rfq.has_sent_email %}
+                                <div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">
+                                    <i class="bi bi-check-circle me-1"></i>Quotation sent
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'DENIED' %}
+                                <div class="text-danger text-center mt-1" style="font-size: 0.68rem; line-height: 1.15; max-width: 230px;">
+                                    <i class="bi bi-x-circle me-1"></i>Denied{% if rfq.quotation_approval_remarks %}: {{ rfq.quotation_approval_remarks }}{% endif %}
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'APPROVED' %}
+                                <div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">
+                                    <i class="bi bi-patch-check me-1"></i>Approved by admin
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'PENDING' %}
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">Quotation sent to admin for approval</div>
+                                {% else %}
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">Prepare quotation, then send for approval</div>
+                                {% endif %}
+                                {% else %}
                                 <div class="d-flex align-items-center justify-content-center gap-2 flex-nowrap">
                                     <button type="button"
                                             class="btn btn-outline-primary btn-sm rfq-send-quotation-email-btn text-nowrap"
@@ -752,6 +821,7 @@
                                     </button>
                                 </div>
                                 <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.1;">Prepare quotation and send mail</div>
+                                {% endif %}
                             </div>
                         </td>
                     </tr>
@@ -1305,6 +1375,7 @@
 <script src="{% static 'js/po-table-tools.js' %}?v=3"></script>
 <script>
 const rfqData = JSON.parse(document.getElementById('rfq-data').textContent);
+const IS_APP_ENGINEER = {% if is_app_engineer %}true{% else %}false{% endif %};
 const initialProductTypeSpecs = JSON.parse(document.getElementById('product-types-specs-data')?.textContent || '{}');
 const allProductTypeSpecs = { ...initialProductTypeSpecs };
 function escapeHtml(str) {
@@ -1835,6 +1906,10 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
 
         const modalEl = document.getElementById('prepareQuotationModal');
         bootstrap.Modal.getInstance(modalEl)?.hide();
+
+        if (IS_APP_ENGINEER) {
+            window.setTimeout(function () { window.location.reload(); }, 400);
+        }
     })
     .catch(err => {
         btn.disabled = false;
@@ -2000,7 +2075,18 @@ document.addEventListener('click', function (e) {
     const rfq = rfqData.find(item => item.id === rfqId);
     if (!row || !rfq) return;
 
-    const selectedItems = getSelectedQuotationItems(row);
+    let selectedItems = getSelectedQuotationItems(row);
+    if (!selectedItems.productIds.length) {
+        // Application Engineer: tick every priced product by default so the
+        // quotation can be prepared in one click.
+        row.querySelectorAll('.rfq-quotation-product:not(:disabled)').forEach(cb => { cb.checked = true; });
+        (rfq.products || []).forEach(p => {
+            const radios = Array.from(row.querySelectorAll(`.rfq-quotation-supplier-price[data-product-id="${p.id}"]`));
+            if (radios.length && !radios.some(r => r.checked)) radios[0].checked = true;
+        });
+        selectedItems = getSelectedQuotationItems(row);
+    }
+
     const validationMessage = validateSelectedQuotationItems(rfq, selectedItems);
     if (validationMessage) {
         showQuotationSelectionWarning(row, 'Cannot Prepare Quotation', validationMessage);
@@ -2008,14 +2094,6 @@ document.addEventListener('click', function (e) {
     }
 
     const selectedCheckboxes = Array.from(row.querySelectorAll('.rfq-quotation-product:checked'));
-    const isRevision = selectedCheckboxes.some(cb => {
-        const pid = cb.value;
-        const checkedRadio = row.querySelector(`.rfq-quotation-supplier-price[data-product-id="${pid}"]:checked`);
-        return cb.dataset.prepared === 'true' || (checkedRadio && checkedRadio.dataset.prepared === 'true');
-    });
-    if (isRevision && !confirm('Prepare revised quotation for the selected product(s)?')) {
-        return;
-    }
 
     row.querySelector('.rfq-quotation-selection-warning')?.remove();
     const form = document.getElementById('prepareQuotationForm');
@@ -2321,11 +2399,12 @@ function getDefaultTerms(rfq) {
         instStr,
         `Discount : Negotiable`,
         `Quotation Validity : This offer is Valid till ${validTillStr}`,
-        `Purchase Order : Purchase Order must be send to mesinstruments@gmail.com`,
+        `Purchase Order : Purchase Order must be send to info@mesinstruments.co.in`,
         `Cancellation: Once Order confirmed, orders cannot be cancelled or altered.`,
         `Force Majeure: The Company is not liable for delay or failure due to natural calamities, strikes, or transport issues.`,
         `Confidentiality: All technical documents and data shared are confidential and shall not be disclosed without consent.`,
-        `Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.`
+        `Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.`,
+        `Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.`
     ];
 }
 
@@ -2492,26 +2571,55 @@ if (prepareQuoteFormEl) {
         formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]')?.value || '');
 
         const snapshotPayload = extractPrepareQuotationSnapshot(form);
-        fetch(`/rfq/${rfqId}/quotation/download/`, {
+        const savePromise = fetch(`/rfq/${rfqId}/quotation/download/`, {
             method: 'POST',
             body: formData
         })
         .then(async response => {
-            if (response.ok) {
-                const quoteId = response.headers.get('X-Quotation-Id');
-                const quoteNo = response.headers.get('X-Quotation-Number') || getDynamicQuotationNumber(rfq, hasSentEmail);
-                updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload);
-                clearQuotationDraft();
+            if (!response.ok) {
+                throw new Error(`Failed to save quotation (${response.status})`);
             }
-        })
-        .catch(err => console.warn('Background quotation update failed:', err));
+            const quoteId = response.headers.get('X-Quotation-Id');
+            const quoteNo = response.headers.get('X-Quotation-Number') || getDynamicQuotationNumber(rfq, hasSentEmail);
+            updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload);
+            clearQuotationDraft();
+            return response;
+        });
 
-        // Hide prepare quotation modal
         const modalEl = document.getElementById('prepareQuotationModal');
         const modal = bootstrap.Modal.getInstance(modalEl);
+
+        if (IS_APP_ENGINEER) {
+            const submitBtn = form.querySelector('button[type="submit"]');
+            const origHtml = submitBtn ? submitBtn.innerHTML : '';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Saving...';
+            }
+            savePromise
+                .then(() => {
+                    if (modal) {
+                        modal.hide();
+                    }
+                    window.location.reload();
+                })
+                .catch(err => {
+                    console.error('Quotation save failed:', err);
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = origHtml;
+                    }
+                    alert('Unable to save quotation. Please try again.');
+                });
+            return;
+        }
+
+        // Hide prepare quotation modal
         if (modal) {
             modal.hide();
         }
+
+        savePromise.catch(err => console.warn('Background quotation update failed:', err));
 
         if (isReplyMode) {
             window.activeReplyQuotationParams = {
@@ -5932,8 +6040,229 @@ function restoreQuotationDraft() {
 
 document.addEventListener('DOMContentLoaded', function () {
     setTimeout(restoreQuotationDraft, 300);
+
+    const approvalModalEl = document.getElementById('sendForApprovalModal');
+    const approvalForm = document.getElementById('sendForApprovalForm');
+    const approvalRfqNoEl = document.getElementById('sendApprovalRfqNo');
+    const approvalSingleMsg = document.getElementById('sendApprovalSingleMsg');
+    const approvalSelectWrap = document.getElementById('sendApprovalSelectWrap');
+    const approvalQuotationList = document.getElementById('sendApprovalQuotationList');
+
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('.js-open-send-approval-modal');
+        if (!btn || !approvalModalEl || !approvalForm) return;
+        const action = btn.getAttribute('data-action') || '';
+        const rfqNo = btn.getAttribute('data-rfq-no') || '';
+        let quotations = [];
+        try {
+            quotations = JSON.parse(btn.getAttribute('data-quotations') || '[]');
+        } catch (err) {
+            quotations = [];
+        }
+
+        approvalForm.setAttribute('action', action);
+        if (approvalRfqNoEl) approvalRfqNoEl.textContent = rfqNo;
+
+        if (quotations.length > 1) {
+            if (approvalSingleMsg) approvalSingleMsg.classList.add('d-none');
+            if (approvalSelectWrap) approvalSelectWrap.classList.remove('d-none');
+            if (approvalQuotationList) {
+                approvalQuotationList.innerHTML = quotations.map(function (q, idx) {
+                    const checked = idx === 0 ? 'checked' : '';
+                    return '<label class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2">' +
+                        '<input class="form-check-input m-0" type="radio" name="quotation_id" value="' + q.id + '" ' + checked + ' required>' +
+                        '<span class="fw-semibold">' + q.number + '</span>' +
+                        '</label>';
+                }).join('');
+            }
+        } else {
+            if (approvalSelectWrap) approvalSelectWrap.classList.add('d-none');
+            if (approvalQuotationList) approvalQuotationList.innerHTML = '';
+            if (approvalSingleMsg) {
+                const qText = quotations.length === 1 ? ' (<strong>' + quotations[0].number + '</strong>)' : '';
+                approvalSingleMsg.innerHTML = 'Send this quotation' + qText + ' to the admin for approval?';
+                approvalSingleMsg.classList.remove('d-none');
+                if (quotations.length === 1 && approvalQuotationList) {
+                    approvalQuotationList.innerHTML = '<input type="hidden" name="quotation_id" value="' + quotations[0].id + '">';
+                }
+            }
+        }
+
+        bootstrap.Modal.getOrCreateInstance(approvalModalEl).show();
+    });
 });
 </script>
+
+<!-- Send for Approval Modal -->
+<div class="modal fade" id="sendForApprovalModal" tabindex="-1" aria-labelledby="sendForApprovalModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" id="sendForApprovalForm" action="">
+                {% csrf_token %}
+                <div class="modal-header bg-dark text-white py-2">
+                    <h6 class="modal-title mb-0" id="sendForApprovalModalLabel">
+                        <i class="bi bi-check2-circle me-1"></i>Send Quotation for Approval — <span id="sendApprovalRfqNo"></span>
+                    </h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p id="sendApprovalSingleMsg" class="mb-0">Send this quotation to the admin for approval?</p>
+                    <div id="sendApprovalSelectWrap" class="d-none">
+                        <p class="small text-muted mb-2">This RFQ has multiple quotations. Select the quotation to send for admin approval:</p>
+                        <div id="sendApprovalQuotationList" class="list-group"></div>
+                    </div>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success btn-sm">
+                        <i class="bi bi-check2-circle me-1"></i>Send for Approval
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Revise Quotation Confirmation Modal -->
+<div class="modal fade" id="reviseQuotationConfirmModal" tabindex="-1" aria-labelledby="reviseQuotationConfirmLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-warning text-dark py-2 px-3">
+                <h5 class="modal-title fs-6 fw-semibold" id="reviseQuotationConfirmLabel">
+                    <i class="bi bi-pencil-square me-2"></i>Revise Quotation
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0">Prepare revised quotation for the selected product(s)?</p>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-warning btn-sm fw-semibold" id="confirmReviseQuotationBtn">
+                    <i class="bi bi-check2-circle me-1"></i>Continue
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+function openReviseQuotationConfirmModal(onConfirm) {
+    const modalEl = document.getElementById('reviseQuotationConfirmModal');
+    const confirmBtn = document.getElementById('confirmReviseQuotationBtn');
+    if (!modalEl || !confirmBtn) {
+        if (typeof onConfirm === 'function') onConfirm();
+        return;
+    }
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    confirmBtn.onclick = function () {
+        modal.hide();
+        if (typeof onConfirm === 'function') {
+            onConfirm();
+        }
+    };
+    modal.show();
+}
+</script>
+{% if is_app_engineer %}
+<script>
+(function() {
+    var STATUS_URL = "{% url 'rfq_approval_statuses' %}";
+    var pollTimer = null;
+
+    function escHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function renderQuotationCell(rfqId, info) {
+        var rfqNo = escHtml(info.rfq_no || '');
+        if (info.has_sent_email) {
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>'
+                + '</div>'
+                + '<div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">'
+                + '<i class="bi bi-check-circle me-1"></i>Quotation sent'
+                + '</div></div>';
+        }
+        if (info.status === 'APPROVED') {
+            var disabledAttr = info.can_send_mail ? '' : ' disabled';
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<button type="button" class="btn btn-primary btn-sm rfq-send-quotation-email-btn text-nowrap fw-semibold shadow-sm" '
+                + 'data-rfq-id="' + escHtml(rfqId) + '" data-rfq-no="' + rfqNo + '" data-has-sent-email="false"' + disabledAttr + '>'
+                + '<i class="bi bi-send me-1"></i>Send Mail</button>'
+                + '</div>'
+                + '<div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">'
+                + '<i class="bi bi-patch-check me-1"></i>Approved by admin'
+                + '</div></div>';
+        }
+        if (info.status === 'DENIED') {
+            var revDisabledAttr = info.has_products ? '' : ' disabled';
+            var remarksText = info.remarks ? ': ' + escHtml(info.remarks) : '';
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<button type="button" class="btn btn-warning text-dark btn-sm rfq-prepare-quotation-btn text-nowrap fw-semibold" '
+                + 'data-rfq-id="' + escHtml(rfqId) + '" data-rfq-no="' + rfqNo + '"' + revDisabledAttr + '>'
+                + '<i class="bi bi-arrow-repeat me-1"></i>Revise Quotation</button>'
+                + '</div>'
+                + '<div class="text-danger text-center mt-1" style="font-size: 0.68rem; line-height: 1.15; max-width: 230px;">'
+                + '<i class="bi bi-x-circle me-1"></i>Denied' + remarksText
+                + '</div></div>';
+        }
+        return null;
+    }
+
+    function pollPendingApprovals() {
+        var cells = document.querySelectorAll('td[data-pending-approval-rfq-id]');
+        if (!cells.length) {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            return;
+        }
+        var ids = [];
+        cells.forEach(function(cell) {
+            var id = cell.getAttribute('data-pending-approval-rfq-id');
+            if (id) ids.push(id);
+        });
+        if (!ids.length) return;
+
+        fetch(STATUS_URL + '?rfq_ids=' + encodeURIComponent(ids.join(',')), {
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
+        .then(function(res) { return res.ok ? res.json() : null; })
+        .then(function(data) {
+            if (!data || !data.statuses) return;
+            cells.forEach(function(cell) {
+                var id = cell.getAttribute('data-pending-approval-rfq-id');
+                var info = data.statuses[id];
+                if (!info || info.status === 'PENDING') return;
+                var newHtml = renderQuotationCell(id, info);
+                if (newHtml !== null) {
+                    cell.innerHTML = newHtml;
+                    cell.removeAttribute('data-pending-approval-rfq-id');
+                }
+            });
+            if (!document.querySelectorAll('td[data-pending-approval-rfq-id]').length && pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        })
+        .catch(function() {});
+    }
+
+    if (document.querySelectorAll('td[data-pending-approval-rfq-id]').length) {
+        pollTimer = setInterval(pollPendingApprovals, 3000);
+    }
+})();
+</script>
+{% endif %}
 {% endblock %}
 
 

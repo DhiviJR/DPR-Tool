@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-    <link href="{% static 'css/dpr-theme.css' %}?v=9" rel="stylesheet">
+    <link href="{% static 'css/dpr-theme.css' %}?v=15" rel="stylesheet">
     {% block extra_head %}{% endblock %}
 </head>
 <body class="dpr-app">
@@ -27,7 +27,7 @@
         <div class="collapse navbar-collapse" id="dprNav">
             <ul class="navbar-nav mx-auto mb-2 mb-lg-0">
                 <li class="nav-item">
-                    <a class="nav-link dpr-nav-link {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard' %}">Dashboard</a>
+                    <a class="nav-link dpr-nav-link {% if request.resolver_match.url_name == 'dashboard' and not request.resolver_match.app_name %}active{% endif %}" href="{% url 'dashboard' %}">Dashboard</a>
                 </li>
                 <li class="nav-item">
                     <a class="nav-link dpr-nav-link {% if request.resolver_match.app_name == 'email_classifier' %}active{% endif %}" href="{% url 'email_classifier:dashboard' %}">
@@ -95,6 +95,10 @@
             </ul>
             <div class="d-flex align-items-center gap-2">
                 {% if is_admin %}
+                <button type="button" class="btn btn-outline-light btn-sm shadow-sm position-relative d-inline-flex align-items-center" id="adminRfqSlaBellBtn" title="RFQ Pending Alerts">
+                    <i class="bi bi-bell-fill"></i>
+                    <span id="adminRfqSlaBellBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="display: none; font-size: 0.65rem;">0</span>
+                </button>
                 <a href="{% url 'email_settings' %}" class="btn btn-outline-light btn-sm shadow-sm d-inline-flex align-items-center gap-1 {% if request.resolver_match.url_name == 'email_settings' %}active{% endif %}" title="Configure Email & SMTP Settings">
                     <i class="bi bi-envelope-gear"></i>
                     <span>Email Settings</span>
@@ -546,6 +550,384 @@ document.addEventListener('DOMContentLoaded', function() {
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="{% static 'js/dpr-searchable-select.js' %}?v=1"></script>
+{% if user.is_authenticated and is_admin %}
+<!-- Global RFQ SLA Alert Big Popup Modal for Admin -->
+<div class="modal fade" id="adminRfqSlaModal" tabindex="-1" aria-labelledby="adminRfqSlaModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 14px;">
+            <div class="modal-header bg-warning text-dark py-3 px-4" style="border-radius: 14px 14px 0 0;">
+                <h5 class="modal-title fw-bold mb-0" id="adminRfqSlaModalLabel">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i>RFQ Pending Alerts (<span id="adminRfqSlaCount">0</span>)
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" id="adminRfqSlaCloseTopBtn"></button>
+            </div>
+            <div class="modal-body p-4 bg-white" id="adminRfqSlaList">
+                <div class="text-center text-muted py-4">No pending RFQ alerts right now.</div>
+            </div>
+            <div class="modal-footer bg-light py-2.5 px-4 d-flex justify-content-between" style="border-radius: 0 0 14px 14px;">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-3" id="adminRfqSlaRemindBtn">
+                    <i class="bi bi-clock-history me-1"></i>Remind Me Later (30 min)
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal" id="adminRfqSlaCloseBtn">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function() {
+    var SNOOZE_KEY = 'rfqSlaSnoozeUntil';
+    var DISMISSED_KEY = 'rfqSlaDismissed';
+    var cachedAlerts = [];
+
+    function renderAlertList(alerts) {
+        var listEl = document.getElementById('adminRfqSlaList');
+        var countEl = document.getElementById('adminRfqSlaCount');
+        var badgeEl = document.getElementById('adminRfqSlaBellBadge');
+        if (!listEl || !countEl) return;
+
+        var count = alerts ? alerts.length : 0;
+        countEl.textContent = count;
+        if (badgeEl) {
+            if (count > 0) {
+                badgeEl.textContent = count;
+                badgeEl.style.display = 'inline-block';
+            } else {
+                badgeEl.style.display = 'none';
+            }
+        }
+
+        if (!count) {
+            listEl.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-check-circle text-success fs-3 d-block mb-2"></i>No pending RFQ alerts right now.</div>';
+            return;
+        }
+
+        listEl.innerHTML = '<div class="list-group list-group-flush">' + alerts.map(function(a) {
+            return '<div class="list-group-item px-2 py-3 d-flex justify-content-between align-items-center">' +
+                '<div>' +
+                '<a href="' + a.url + '" class="fw-bold text-primary text-decoration-none fs-6">' + a.rfq_no + '</a>' +
+                '<div class="text-muted small mt-1">' + (a.customer || '—') + ' &bull; <span class="fw-semibold text-dark">' + a.sub_category_label + '</span> &bull; Mail Date: ' + a.mail_date + '</div>' +
+                '</div>' +
+                '<span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-2 rounded-pill">' + a.days_pending + 'd / ' + a.sla_days + 'd</span>' +
+                '</div>';
+        }).join('') + '</div>';
+    }
+
+    function showSlaModal() {
+        var modalEl = document.getElementById('adminRfqSlaModal');
+        if (!modalEl || typeof bootstrap === 'undefined') return;
+        var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        modal.show();
+    }
+
+    function checkAndMaybePopup(forceShow) {
+        fetch('/rfq/sla-alerts/', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(data) {
+                if (!data) return;
+                cachedAlerts = data.alerts || [];
+                renderAlertList(cachedAlerts);
+
+                if (forceShow) {
+                    showSlaModal();
+                    return;
+                }
+
+                if (cachedAlerts.length === 0) return;
+
+                var snoozeUntil = parseInt(localStorage.getItem(SNOOZE_KEY) || '0', 10);
+                if (snoozeUntil && Date.now() < snoozeUntil) {
+                    return;
+                }
+                if (snoozeUntil && Date.now() >= snoozeUntil) {
+                    localStorage.removeItem(SNOOZE_KEY);
+                    sessionStorage.removeItem(DISMISSED_KEY);
+                }
+
+                if (sessionStorage.getItem(DISMISSED_KEY) === '1') {
+                    return;
+                }
+
+                showSlaModal();
+            })
+            .catch(function() {});
+    }
+
+    function initSlaAlerts() {
+        var bellBtn = document.getElementById('adminRfqSlaBellBtn');
+        if (bellBtn) {
+            bellBtn.addEventListener('click', function() {
+                checkAndMaybePopup(true);
+            });
+        }
+
+        var remindBtn = document.getElementById('adminRfqSlaRemindBtn');
+        if (remindBtn) {
+            remindBtn.addEventListener('click', function() {
+                localStorage.setItem(SNOOZE_KEY, String(Date.now() + 30 * 60 * 1000));
+                sessionStorage.removeItem(DISMISSED_KEY);
+                var modalEl = document.getElementById('adminRfqSlaModal');
+                if (modalEl && typeof bootstrap !== 'undefined') {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                }
+            });
+        }
+
+        function markDismissed() {
+            sessionStorage.setItem(DISMISSED_KEY, '1');
+        }
+        var closeBtn = document.getElementById('adminRfqSlaCloseBtn');
+        var closeTopBtn = document.getElementById('adminRfqSlaCloseTopBtn');
+        if (closeBtn) closeBtn.addEventListener('click', markDismissed);
+        if (closeTopBtn) closeTopBtn.addEventListener('click', markDismissed);
+
+        var logoutLink = document.querySelector('a[href*="logout"]');
+        if (logoutLink) {
+            logoutLink.addEventListener('click', function() {
+                sessionStorage.removeItem(DISMISSED_KEY);
+                localStorage.removeItem(SNOOZE_KEY);
+            });
+        }
+
+        checkAndMaybePopup(false);
+        setInterval(function() { checkAndMaybePopup(false); }, 30000);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initSlaAlerts);
+    } else {
+        initSlaAlerts();
+    }
+})();
+</script>
+{% endif %}
+{% if user.is_authenticated and is_business_developer %}
+<!-- Global Quotation approval pop-up for business developer -->
+<div class="modal fade" id="quotationApprovalModal" tabindex="-1" aria-labelledby="quotationApprovalModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header py-2 px-3 text-white" style="background: linear-gradient(135deg,#1e293b 0%,#334155 100%);">
+                <h5 class="modal-title fs-6" id="quotationApprovalModalLabel">
+                    <i class="bi bi-clipboard-check me-2"></i>Quotation Approval Requests
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="quotationApprovalModalBody">
+                <div class="text-center text-muted py-4">
+                    <i class="bi bi-check2-circle fs-3 d-block mb-2 text-success"></i>
+                    No quotation approval requests right now.
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function () {
+    var modalEl = document.getElementById('quotationApprovalModal');
+    var bodyEl = document.getElementById('quotationApprovalModalBody');
+    if (!modalEl || !bodyEl || typeof bootstrap === 'undefined') return;
+
+    var seenKey = 'dpr_quotation_approvals_seen';
+    var rfqUrl = "{% url 'rfq_details' %}";
+    var pendingUrl = "{% url 'rfq_pending_approvals' %}";
+
+    function getCookie(name) {
+        var cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            var cookies = document.cookie.split(';');
+            for (var i = 0; i < cookies.length; i++) {
+                var cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    function renderItems(items) {
+        if (!items || !items.length) {
+            bodyEl.innerHTML =
+                '<div class="text-center text-muted py-4">' +
+                    '<i class="bi bi-check2-circle fs-3 d-block mb-2 text-success"></i>' +
+                    'No quotation approval requests right now.' +
+                '</div>';
+            return;
+        }
+
+        var html = '<p class="text-muted small mb-3">' +
+            'The Application Engineer has sent the following quotation(s) for your approval. Please view the quotation first; accepting lets the engineer send the mail, denying requires remarks so the quotation can be revised.' +
+            '</p>';
+
+        var csrfToken = getCookie('csrftoken') || '';
+
+        var VIEWED_STORAGE_KEY = 'dpr_viewed_quotations';
+        function getViewedKeys() {
+            try {
+                var raw = sessionStorage.getItem(VIEWED_STORAGE_KEY);
+                var arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) ? arr : [];
+            } catch (e) {
+                return [];
+            }
+        }
+        function markKeyViewed(key) {
+            if (!key) return;
+            try {
+                var keys = getViewedKeys();
+                if (keys.indexOf(key) === -1) {
+                    keys.push(key);
+                    sessionStorage.setItem(VIEWED_STORAGE_KEY, JSON.stringify(keys));
+                }
+            } catch (e) {}
+        }
+
+        var viewedKeys = getViewedKeys();
+        items.forEach(function (item) {
+            var esc = window.escapeHtml;
+            var hasQuotation = !!item.quotation_id;
+            var itemKey = String(item.id) + ':' + String(item.quotation_id || '') + ':' + String(item.requested_at || '');
+            var isViewed = viewedKeys.indexOf(itemKey) !== -1;
+            var viewBtnHtml = hasQuotation
+                ? '<a href="' + esc(item.download_url) + '" target="_blank" class="btn btn-sm btn-outline-secondary js-view-quotation-btn" data-item-key="' + esc(itemKey) + '">' +
+                      '<i class="bi bi-file-earmark-pdf me-1"></i>View Quotation' +
+                  '</a>'
+                : '';
+            var actionsClass = (hasQuotation && !isViewed)
+                ? 'd-flex justify-content-end gap-2 js-approval-actions d-none'
+                : 'd-flex justify-content-end gap-2 js-approval-actions';
+
+            html += '<div class="border rounded-3 p-3 mb-3 js-approval-card">' +
+                '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">' +
+                    '<div>' +
+                        '<div class="fw-bold">' +
+                            esc(item.rfq_no) +
+                            (item.customer ? ' <span class="text-muted fw-normal">&mdash; ' + esc(item.customer) + '</span>' : '') +
+                        '</div>' +
+                        '<div class="small text-muted">' +
+                            'Quotation: <span class="fw-semibold text-dark">' + esc(item.quotation_no || '-') + '</span>' +
+                            (item.requested_by ? ' &middot; Sent by ' + esc(item.requested_by) : '') +
+                            (item.requested_at ? ' &middot; ' + esc(item.requested_at) : '') +
+                        '</div>' +
+                    '</div>' +
+                    '<div class="d-flex align-items-center gap-2">' +
+                        viewBtnHtml +
+                        '<a href="' + esc(rfqUrl) + '?rfq_id=' + esc(item.id) + '" class="btn btn-sm btn-outline-primary">' +
+                            '<i class="bi bi-box-arrow-up-right me-1"></i>Open RFQ' +
+                        '</a>' +
+                    '</div>' +
+                '</div>' +
+                '<form method="post" action="' + esc(item.approval_url) + '" class="quotation-approval-form">' +
+                    '<input type="hidden" name="csrfmiddlewaretoken" value="' + esc(csrfToken) + '">' +
+                    '<textarea name="remarks" class="form-control form-control-sm mb-2" rows="2" placeholder="Remarks (required when denying)"></textarea>' +
+                    '<div class="' + actionsClass + '">' +
+                        '<button type="submit" name="decision" value="deny" class="btn btn-sm btn-outline-danger">' +
+                            '<i class="bi bi-x-circle me-1"></i>Deny' +
+                        '</button>' +
+                        '<button type="submit" name="decision" value="accept" class="btn btn-sm btn-success">' +
+                            '<i class="bi bi-check2-circle me-1"></i>Accept' +
+                        '</button>' +
+                    '</div>' +
+                '</form>' +
+            '</div>';
+        });
+
+        bodyEl.innerHTML = html;
+
+        bodyEl.querySelectorAll('.js-view-quotation-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                markKeyViewed(btn.getAttribute('data-item-key'));
+                var card = btn.closest('.js-approval-card');
+                if (!card) return;
+                var actions = card.querySelector('.js-approval-actions');
+                if (actions) actions.classList.remove('d-none');
+            });
+        });
+
+        bodyEl.querySelectorAll('.quotation-approval-form').forEach(function (form) {
+            form.addEventListener('submit', function (e) {
+                var decision = (e.submitter && e.submitter.value) || '';
+                var remarksEl = form.querySelector('[name="remarks"]');
+                var remarks = remarksEl ? remarksEl.value : '';
+                if (decision === 'deny' && !remarks.trim()) {
+                    e.preventDefault();
+                    var errEl = form.querySelector('.deny-remarks-error');
+                    if (!errEl) {
+                        errEl = document.createElement('div');
+                        errEl.className = 'deny-remarks-error alert alert-danger py-1 px-2 mt-2 mb-0 small';
+                        errEl.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i>Please enter remarks before denying the quotation.';
+                        if (remarksEl && remarksEl.parentNode) {
+                            remarksEl.parentNode.insertBefore(errEl, remarksEl.nextSibling);
+                        } else {
+                            form.prepend(errEl);
+                        }
+                    } else {
+                        errEl.classList.remove('d-none');
+                    }
+                    if (remarksEl) {
+                        remarksEl.classList.add('is-invalid');
+                        remarksEl.focus();
+                        if (!remarksEl.dataset.errBound) {
+                            remarksEl.dataset.errBound = '1';
+                            remarksEl.addEventListener('input', function () {
+                                remarksEl.classList.remove('is-invalid');
+                                if (errEl) errEl.classList.add('d-none');
+                            });
+                        }
+                    }
+                    return;
+                }
+                if (decision) {
+                    var hiddenDecision = form.querySelector('input[type="hidden"][name="decision"]');
+                    if (!hiddenDecision) {
+                        hiddenDecision = document.createElement('input');
+                        hiddenDecision.type = 'hidden';
+                        hiddenDecision.name = 'decision';
+                        form.appendChild(hiddenDecision);
+                    }
+                    hiddenDecision.value = decision;
+                }
+                form.querySelectorAll('button[type="submit"]').forEach(function (btn) { btn.disabled = true; });
+            });
+        });
+    }
+
+    function fetchApprovals(isInitial) {
+        if (!isInitial && (document.hidden || modalEl.classList.contains('show'))) return;
+        fetch(pendingUrl, {
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+        })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (data) {
+                if (!data || !data.items || !data.items.length) {
+                    try { localStorage.setItem(seenKey, '[]'); } catch (err) {}
+                    return;
+                }
+                var itemKeys = data.items.map(function (i) {
+                    return String(i.id) + ':' + String(i.quotation_id || '') + ':' + String(i.requested_at || '');
+                });
+                var seenIds = [];
+                try { seenIds = JSON.parse(localStorage.getItem(seenKey) || '[]'); } catch (err) { seenIds = []; }
+                var hasNew = itemKeys.some(function (k) { return seenIds.indexOf(k) === -1; });
+                if (isInitial || hasNew) {
+                    renderItems(data.items);
+                    try { localStorage.setItem(seenKey, JSON.stringify(itemKeys)); } catch (err) {}
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                }
+            })
+            .catch(function () { /* transient network error - try again on the next poll */ });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        fetchApprovals(true);
+    });
+    window.setInterval(function () { fetchApprovals(false); }, 4000);
+})();
+</script>
+{% endif %}
 {% block extra_js %}{% endblock %}
 </body>
 </html>

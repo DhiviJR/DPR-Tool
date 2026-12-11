@@ -428,6 +428,43 @@ body.dpr-app {
     line-height: 1.2;
 }
 
+/* Compact table density for laptop-width viewports (e.g. a 1600px screen at 125% zoom).
+   Keeps every column, action buttons and the Quotation column visible without
+   horizontal scrolling, matching the compact desktop layout. */
+@media (max-width: 1100px) {
+    .dpr-table-card .table thead th,
+    .dpr-table-card .table tbody td {
+        font-size: 0.72rem;
+        padding: 0.22rem 0.3rem;
+    }
+
+    .dpr-table-card .table tbody td {
+        font-size: 0.74rem;
+    }
+
+    .dpr-table-card .table .btn-sm {
+        font-size: 0.66rem;
+        padding: 0.14rem 0.38rem;
+        line-height: 1.3;
+    }
+
+    .dpr-table-card .table .badge {
+        font-size: 0.6rem;
+    }
+
+    .dpr-table-card .table .form-select-sm,
+    .dpr-table-card .table select.form-select {
+        font-size: 0.68rem;
+        padding-top: 0.1rem;
+        padding-bottom: 0.1rem;
+    }
+
+    .dpr-table-card .table td .d-flex.gap-2 {
+        gap: 0.25rem !important;
+    }
+}
+
+
 .dpr-back-btn {
     border-radius: 10px;
     font-weight: 500;
@@ -925,4 +962,61 @@ th.sortable.sort-desc {
 .dpr-select-addnew:hover {
     background-color: #e7f1ff;
     color: #0a58ca;
+}
+
+/* DPR View action column: keep the buttons in two compact rows instead of five
+   stacked ones, so the rows stay short like the wide-screen layout. */
+#dprTable td[data-sort-value="action"] .btn {
+    font-size: 0.72rem;
+    padding: 0.12rem 0.35rem;
+    line-height: 1.25;
+}
+
+#dprTable td[data-sort-value="action"] .form-select {
+    font-size: 0.72rem;
+    padding-top: 0.1rem;
+    padding-bottom: 0.1rem;
+    width: 82px;
+}
+
+/* Render the full desktop layout on narrower desktops (smaller laptop screens or
+   125% display scaling). The app is scaled down as a whole so list tables show every
+   column - including Action and Download - without horizontal overflow. */
+@media (min-width: 992px) and (max-width: 1700px) {
+    body.dpr-app {
+        zoom: 0.85;
+    }
+
+    .dpr-table-card .table thead th,
+    .dpr-table-card .table tbody td {
+        font-size: 0.76rem;
+        padding: 0.24rem 0.34rem;
+    }
+
+    .dpr-table-card .table tbody td {
+        font-size: 0.78rem;
+    }
+
+    .dpr-table-card .table .btn-sm {
+        font-size: 0.66rem;
+        padding: 0.12rem 0.34rem;
+    }
+
+    .dpr-table-card .table .badge {
+        font-size: 0.6rem;
+    }
+
+    .dpr-table-card .table .form-select-sm,
+    .dpr-table-card .table select.form-select {
+        font-size: 0.7rem;
+        padding-top: 0.1rem;
+        padding-bottom: 0.1rem;
+    }
+}
+
+/* Even narrower desktops keep every column visible by scaling a little further. */
+@media (min-width: 992px) and (max-width: 1360px) {
+    body.dpr-app {
+        zoom: 0.75;
+    }
 }

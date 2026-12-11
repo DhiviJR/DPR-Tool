@@ -4,6 +4,199 @@
 
 {% block content %}
 
+{% if is_app_engineer and ae_data %}
+<div class="mb-4">
+    <h5 class="fw-bold mb-1">Application Engineer Dashboard</h5>
+    <p class="text-muted small mb-3">Click Email, RFQ, or DPR to open its page</p>
+
+    <!-- 3 Action Cards -->
+    <div class="row g-3 mb-4" id="aeTapCards">
+        <div class="col-md-4">
+            <a href="{% url 'email_classifier:dashboard' %}" class="text-decoration-none">
+                <div class="dpr-action-card dpr-action-info" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #fff; cursor: pointer;">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <i class="bi bi-envelope-paper-heart fs-4"></i>
+                        <span class="badge bg-light text-dark">Today: {{ ae_data.today_email_count }} | Total: {{ ae_data.total_email_count }}</span>
+                    </div>
+                    <small>RFQ &amp; PO Mails</small>
+                    <h6 class="mb-0">Emails</h6>
+                </div>
+            </a>
+        </div>
+        <div class="col-md-4">
+            <a href="{% url 'rfq_details' %}" class="text-decoration-none">
+                <div class="dpr-action-card dpr-action-info" style="cursor: pointer;">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <i class="bi bi-envelope-paper fs-4"></i>
+                        <span class="badge bg-light text-dark">Today: {{ ae_data.today_rfq_count }} | Total: {{ ae_data.total_rfq_count }}</span>
+                    </div>
+                    <small>Manage RFQ</small>
+                    <h6 class="mb-0">RFQ</h6>
+                </div>
+            </a>
+        </div>
+        <div class="col-md-4">
+            <a href="{% url 'dpr_view' %}" class="text-decoration-none">
+                <div class="dpr-action-card dpr-action-primary" style="cursor: pointer;">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <i class="bi bi-journal-text fs-4"></i>
+                        <span class="badge bg-light text-dark">Today: {{ ae_data.today_dpr_count }} | Total: {{ ae_data.total_dpr_count }}</span>
+                    </div>
+                    <small>View DPR</small>
+                    <h6 class="mb-0">DPR View</h6>
+                </div>
+            </a>
+        </div>
+    </div>
+
+    <!-- Performance Section: Today & Last Week -->
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="dpr-card dpr-insight-panel h-100">
+                <div class="panel-head d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-calendar-check me-2 text-success"></i>Today Performance</span>
+                    <span class="badge rounded-pill bg-light text-dark fw-semibold">Assigned vs Completed</span>
+                </div>
+                <div class="row g-0 align-items-center px-3 pb-3">
+                    <div class="col-sm-5 text-center py-3">
+                        <div class="dpr-gauge-wrap">
+                            <canvas id="aeTodayGauge" height="120"></canvas>
+                            <div class="dpr-gauge-value">{{ ae_data.perf.today_overall_pct }}%</div>
+                        </div>
+                        <div class="dpr-gauge-target">Completion rate</div>
+                        <div class="text-muted mt-1" style="font-size: 11px;">{{ ae_data.perf.today_completed_total }} of {{ ae_data.perf.today_assigned_total }} assigned</div>
+                    </div>
+                    <div class="col-sm-7 py-3 ps-sm-4">
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-envelope-paper-heart text-primary me-1"></i> Emails</span>
+                                <span>{{ ae_data.perf.today_email_completed }} / {{ ae_data.perf.today_email_assigned }} ({{ ae_data.perf.today_email_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-1" style="width: {{ ae_data.perf.today_email_pct }}%;"></div>
+                            </div>
+                        </div>
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-envelope-paper text-info me-1"></i> RFQ</span>
+                                <span>{{ ae_data.perf.today_rfq_completed }} / {{ ae_data.perf.today_rfq_assigned }} ({{ ae_data.perf.today_rfq_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-2" style="width: {{ ae_data.perf.today_rfq_pct }}%;"></div>
+                            </div>
+                        </div>
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-journal-text text-warning me-1"></i> DPR</span>
+                                <span>{{ ae_data.perf.today_dpr_completed }} / {{ ae_data.perf.today_dpr_assigned }} ({{ ae_data.perf.today_dpr_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-4" style="width: {{ ae_data.perf.today_dpr_pct }}%;"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="dpr-card dpr-insight-panel h-100">
+                <div class="panel-head d-flex justify-content-between align-items-center">
+                    <span><i class="bi bi-graph-up-arrow me-2 text-primary"></i>Last Week Performance (Last 7 Days)</span>
+                    <span class="badge rounded-pill bg-light text-dark fw-semibold">Assigned vs Completed</span>
+                </div>
+                <div class="row g-0 align-items-center px-3 pb-3">
+                    <div class="col-sm-5 text-center py-3">
+                        <div class="dpr-gauge-wrap">
+                            <canvas id="aeWeekGauge" height="120"></canvas>
+                            <div class="dpr-gauge-value">{{ ae_data.perf.week_overall_pct }}%</div>
+                        </div>
+                        <div class="dpr-gauge-target">Completion rate</div>
+                        <div class="text-muted mt-1" style="font-size: 11px;">{{ ae_data.perf.week_completed_total }} of {{ ae_data.perf.week_assigned_total }} assigned</div>
+                    </div>
+                    <div class="col-sm-7 py-3 ps-sm-4">
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-envelope-paper-heart text-primary me-1"></i> Emails</span>
+                                <span>{{ ae_data.perf.week_email_completed }} / {{ ae_data.perf.week_email_assigned }} ({{ ae_data.perf.week_email_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-1" style="width: {{ ae_data.perf.week_email_pct }}%;"></div>
+                            </div>
+                        </div>
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-envelope-paper text-info me-1"></i> RFQ</span>
+                                <span>{{ ae_data.perf.week_rfq_completed }} / {{ ae_data.perf.week_rfq_assigned }} ({{ ae_data.perf.week_rfq_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-2" style="width: {{ ae_data.perf.week_rfq_pct }}%;"></div>
+                            </div>
+                        </div>
+                        <div class="dpr-progress-row">
+                            <div class="dpr-progress-label">
+                                <span><i class="bi bi-journal-text text-warning me-1"></i> DPR</span>
+                                <span>{{ ae_data.perf.week_dpr_completed }} / {{ ae_data.perf.week_dpr_assigned }} ({{ ae_data.perf.week_dpr_pct }}%)</span>
+                            </div>
+                            <div class="dpr-progress-track">
+                                <div class="dpr-progress-fill bar-4" style="width: {{ ae_data.perf.week_dpr_pct }}%;"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+(function () {
+    if (typeof Chart === "undefined") { return; }
+    var gauges = [
+        { id: "aeTodayGauge", pct: parseFloat("{{ ae_data.perf.today_overall_pct|default:0 }}") || 0 },
+        { id: "aeWeekGauge", pct: parseFloat("{{ ae_data.perf.week_overall_pct|default:0 }}") || 0 }
+    ];
+    gauges.forEach(function (g) {
+        var el = document.getElementById(g.id);
+        if (!el) { return; }
+        new Chart(el, {
+            type: "doughnut",
+            data: {
+                datasets: [{
+                    data: [g.pct, Math.max(0, 100 - g.pct)],
+                    backgroundColor: ["#16a34a", "#e2e8f0"],
+                    borderWidth: 0,
+                    circumference: 180,
+                    rotation: 270
+                }]
+            },
+            options: {
+                responsive: true,
+                cutout: "72%",
+                plugins: { legend: { display: false }, tooltip: { enabled: false } }
+            }
+        });
+    });
+})();
+</script>
+
+<script>
+document.querySelectorAll('.ae-tap-card').forEach(function (card) {
+    card.addEventListener('click', function () {
+        document.querySelectorAll('.ae-tap-card').forEach(function (c) {
+            c.classList.remove('active');
+            c.style.boxShadow = '';
+        });
+        this.classList.add('active');
+        this.style.boxShadow = '0 0 0 3px rgba(15, 23, 42, 0.35), 0 8px 20px rgba(0,0,0,0.12)';
+        var targetId = this.getAttribute('data-target');
+        document.querySelectorAll('.ae-tab-pane').forEach(function (pane) {
+            pane.classList.toggle('d-none', pane.id !== targetId);
+        });
+    });
+});
+</script>
+{% else %}
+
 <!-- <div class="d-flex flex-wrap justify-content-between align-items-end mb-4 gap-2">
     <div>
         <h1 class="dpr-page-title">Executive Insight Dashboard</h1>
@@ -709,6 +902,7 @@
     color: #7c3aed !important;
 }
 </style>
+{% endif %}
 {% endif %}
 
 {% endblock %}

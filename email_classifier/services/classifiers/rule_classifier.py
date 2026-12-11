@@ -72,6 +72,14 @@ class RuleBasedEmailClassifier(BaseEmailClassifier):
         support_matches = [k for k in support_keywords if k in text]
 
         # 5. Quotation Request / Enquiry
+        vendor_price_keywords = [
+            'vendor price', 'supplier price', 'price list', 'rate card', 'unit price',
+            'revised price', 'price revision', 'price update', 'vendor quote', 'supplier quote',
+            'offer price', 'our price', 'price per', 'rate per', 'quoted price',
+            'ex-works', 'fob price', 'cif price', 'rate list', 'price sheet',
+        ]
+        vendor_price_matches = [k for k in vendor_price_keywords if k in text]
+
         quote_keywords = [
             'request for quotation', 'request for quote', 'rfq', 'please quote', 'send quotation',
             'quotation', 'enquiry', 'inquiry', 'price for', 'price details', 'product details',
@@ -107,6 +115,14 @@ class RuleBasedEmailClassifier(BaseEmailClassifier):
                 'important_details': f"Matched: {', '.join(po_matches)}" if po_matches else 'Subject matched purchase order',
             }
 
+        if any(k in subject_lower for k in ('vendor price', 'supplier price', 'price list', 'rate card', 'price revision', 'price update', 'rate list', 'price sheet', 'unit price')):
+            return {
+                'category': 'VENDOR_PRICE',
+                'confidence': min(0.75 + 0.05 * len(vendor_price_matches), 0.95),
+                'reason': 'Subject contains vendor/supplier price terms.',
+                'important_details': f"Matched: {', '.join(vendor_price_matches)}" if vendor_price_matches else 'Subject matched vendor price',
+            }
+
         if any(k in subject_lower for k in ('rfq', 'quotation', 'enquiry', 'inquiry', 'quote')):
             return {
                 'category': 'QUOTATION_REQUEST',
@@ -138,6 +154,14 @@ class RuleBasedEmailClassifier(BaseEmailClassifier):
                 'confidence': min(0.70 + 0.05 * len(payment_matches), 0.90),
                 'reason': 'Contains payment or invoice language.',
                 'important_details': f"Matched: {', '.join(payment_matches)}",
+            }
+
+        if vendor_price_matches:
+            return {
+                'category': 'VENDOR_PRICE',
+                'confidence': min(0.70 + 0.05 * len(vendor_price_matches), 0.90),
+                'reason': 'Contains vendor or supplier price details.',
+                'important_details': f"Matched: {', '.join(vendor_price_matches)}",
             }
 
         if quote_matches:

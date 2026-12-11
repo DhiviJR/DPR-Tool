@@ -30,7 +30,7 @@ def role_required(*allowed_roles):
                 return redirect('login')
 
             user_role = getattr(request.user, 'role', None)
-            if request.user.is_superuser or (user_role and user_role in roles):
+            if request.user.is_superuser or (user_role and (user_role in roles or (user_role == 'BUSINESS_DEVELOPER' and 'ADMIN' in roles))):
                 return view_func(request, *args, **kwargs)
 
             if is_ajax:

@@ -125,7 +125,7 @@ tr:hover .email-subject-title {
     </div>
 
     <!-- Filter Cards / Category Tabs in Single Row -->
-    <div class="category-cards-grid mb-4" style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.65rem;">
+    <div class="category-cards-grid mb-4" style="display: grid; grid-template-columns: repeat({% if is_app_engineer %}4{% else %}8{% endif %}, minmax(0, 1fr)); gap: 0.65rem;">
         <div>
             <a href="{% url 'email_classifier:dashboard' %}{% if date_filter and date_filter != 'all' %}?date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}" class="card h-100 text-decoration-none border-0 shadow-sm transition-all rounded-3 {% if not selected_category %}bg-primary text-white{% else %}bg-white text-dark hover-shadow{% endif %}">
                 <div class="card-body p-2.5 text-center d-flex flex-column justify-content-center">
@@ -135,44 +135,111 @@ tr:hover .email-subject-title {
             </a>
         </div>
         {% for category, total in counts.items %}
+        {% if not is_app_engineer or category == 'QUOTATION_REQUEST' or category == 'VENDOR_PRICE' or category == 'CUSTOMER_ORDER' %}
         <div>
             <a href="{% url 'email_classifier:dashboard' %}?category={{ category|urlencode }}{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}" class="card h-100 text-decoration-none border-0 shadow-sm transition-all rounded-3 {% if selected_category == category %}bg-primary text-white{% else %}bg-white text-dark hover-shadow{% endif %}">
                 <div class="card-body p-2.5 text-center d-flex flex-column justify-content-center">
-                    <div class="small fw-semibold text-truncate opacity-75" style="font-size: 0.72rem; letter-spacing: 0.5px;" title="{% if category == 'QUOTATION_REQUEST' %}Quotation Request{% elif category == 'CUSTOMER_ORDER' %}Purchase Order{% elif category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif category == 'DISPATCH' %}Dispatch{% elif category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ category|title }}{% endif %}">
-                        {% if category == 'QUOTATION_REQUEST' %}Quotation Request{% elif category == 'CUSTOMER_ORDER' %}Purchase Order{% elif category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif category == 'DISPATCH' %}Dispatch{% elif category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ category|title }}{% endif %}
+                    <div class="small fw-semibold text-truncate opacity-75" style="font-size: 0.72rem; letter-spacing: 0.5px;" title="{% if category == 'QUOTATION_REQUEST' %}Quotation Request{% elif category == 'CUSTOMER_ORDER' %}Purchase Order{% elif category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif category == 'DISPATCH' %}Dispatch{% elif category == 'VENDOR_PRICE' %}Vendor Price{% elif category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ category|title }}{% endif %}">
+                        {% if category == 'QUOTATION_REQUEST' %}Quotation Request{% elif category == 'CUSTOMER_ORDER' %}Purchase Order{% elif category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif category == 'DISPATCH' %}Dispatch{% elif category == 'VENDOR_PRICE' %}Vendor Price{% elif category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ category|title }}{% endif %}
                     </div>
                     <div class="fs-4 fw-bold mt-1">{{ total }}</div>
                 </div>
             </a>
         </div>
+        {% endif %}
         {% endfor %}
     </div>
+
+    {% if selected_category == 'QUOTATION_REQUEST' %}
+    <!-- Quotation Request Sub-Category Dropdown & Tab View (All / Today / Overdue) -->
+    <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <form method="get" action="{% url 'email_classifier:dashboard' %}" class="d-flex align-items-center gap-2 flex-wrap">
+                <input type="hidden" name="category" value="QUOTATION_REQUEST">
+                {% if date_filter and date_filter != 'all' %}
+                    <input type="hidden" name="date_filter" value="{{ date_filter }}">
+                    {% if date_filter == 'custom' %}
+                        <input type="hidden" name="start_date" value="{{ start_date }}">
+                        <input type="hidden" name="end_date" value="{{ end_date }}">
+                    {% endif %}
+                {% endif %}
+                {% if tab and tab != 'all' %}
+                    <input type="hidden" name="tab" value="{{ tab }}">
+                {% endif %}
+                <span class="fw-bold text-dark d-flex align-items-center gap-2 small text-uppercase me-1" style="letter-spacing: 0.5px;">
+                    <i class="bi bi-tags-fill text-primary"></i> Sub Category:
+                </span>
+                <select name="sub_category" class="form-select form-select-sm shadow-sm" style="width: auto; min-width: 180px;" onchange="this.form.submit();">
+                    <option value="ALL" {% if not sub_category or sub_category == 'ALL' %}selected{% endif %}>All</option>
+                    <option value="STANDARD" {% if sub_category == 'STANDARD' %}selected{% endif %}>Standard</option>
+                    <option value="NON_STANDARD" {% if sub_category == 'NON_STANDARD' %}selected{% endif %}>Non Standard</option>
+                    <option value="PROJECT_PROPOSAL" {% if sub_category == 'PROJECT_PROPOSAL' %}selected{% endif %}>Project Proposal</option>
+                </select>
+            </form>
+
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <a href="{% url 'email_classifier:dashboard' %}?category=QUOTATION_REQUEST{% if sub_category and sub_category != 'ALL' %}&sub_category={{ sub_category }}{% endif %}{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&tab=all"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if not tab or tab == 'all' %}btn-primary shadow-sm{% else %}btn-outline-secondary{% endif %}">
+                    All <span class="badge {% if not tab or tab == 'all' %}bg-white text-primary{% else %}bg-secondary text-white{% endif %} ms-1">{{ qr_all_count|default:0 }}</span>
+                </a>
+                <a href="{% url 'email_classifier:dashboard' %}?category=QUOTATION_REQUEST{% if sub_category and sub_category != 'ALL' %}&sub_category={{ sub_category }}{% endif %}{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&tab=priority"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if tab == 'priority' %}btn-primary shadow-sm{% else %}btn-outline-primary{% endif %}">
+                    Priority <span class="badge {% if tab == 'priority' %}bg-white text-primary{% else %}bg-primary text-white{% endif %} ms-1">{{ qr_priority_count|default:0 }}</span>
+                </a>
+                <a href="{% url 'email_classifier:dashboard' %}?category=QUOTATION_REQUEST{% if sub_category and sub_category != 'ALL' %}&sub_category={{ sub_category }}{% endif %}{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&tab=focus"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if tab == 'focus' %}btn-danger shadow-sm{% else %}btn-outline-danger{% endif %}">
+                    Focus <span class="badge {% if tab == 'focus' %}bg-white text-danger{% else %}bg-danger text-white{% endif %} ms-1">{{ qr_focus_count|default:0 }}</span>
+                </a>
+            </div>
+        </div>
+    </div>
+    {% elif selected_category == 'VENDOR_PRICE' %}
+    <!-- Vendor Price Tab View (All / Priority / Focus) -->
+    <div class="card border-0 shadow-sm rounded-3 p-3 mb-4 bg-white">
+        <div class="d-flex flex-wrap align-items-center justify-content-end gap-3">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <a href="{% url 'email_classifier:dashboard' %}?category=VENDOR_PRICE{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&vp_tag=ALL"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if not vp_tag or vp_tag == 'ALL' %}btn-primary shadow-sm{% else %}btn-outline-secondary{% endif %}">
+                    All <span class="badge {% if not vp_tag or vp_tag == 'ALL' %}bg-white text-primary{% else %}bg-secondary text-white{% endif %} ms-1">{{ vp_counts.all|default:0 }}</span>
+                </a>
+                <a href="{% url 'email_classifier:dashboard' %}?category=VENDOR_PRICE{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&vp_tag=PRIORITY"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if vp_tag == 'PRIORITY' %}btn-primary shadow-sm{% else %}btn-outline-primary{% endif %}">
+                    Priority <span class="badge {% if vp_tag == 'PRIORITY' %}bg-white text-primary{% else %}bg-primary text-white{% endif %} ms-1">{{ vp_counts.priority|default:0 }}</span>
+                </a>
+                <a href="{% url 'email_classifier:dashboard' %}?category=VENDOR_PRICE{% if date_filter and date_filter != 'all' %}&date_filter={{ date_filter }}{% if date_filter == 'custom' %}&start_date={{ start_date }}&end_date={{ end_date }}{% endif %}{% endif %}&vp_tag=FOCUS"
+                   class="btn btn-sm rounded-pill px-3 fw-semibold {% if vp_tag == 'FOCUS' %}btn-danger shadow-sm{% else %}btn-outline-danger{% endif %}">
+                    Focus <span class="badge {% if vp_tag == 'FOCUS' %}bg-white text-danger{% else %}bg-danger text-white{% endif %} ms-1">{{ vp_counts.focus|default:0 }}</span>
+                </a>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Main Table Card -->
     <div class="card border-0 shadow-sm rounded-4 overflow-hidden position-relative">
         <!-- Modern Floating Batch Action Toolbar -->
-        <div id="batchActionCard" class="py-2.5 px-4 d-none align-items-center justify-content-between border-bottom"
+        <div id="batchActionCard" class="py-3 px-4 d-none align-items-center justify-content-between border-bottom"
              style="background: linear-gradient(90deg, #1e3a8a 0%, #2563eb 100%); color: #ffffff; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);">
             <div class="d-flex align-items-center gap-3">
-                <span class="badge bg-white text-primary fw-bolder px-2.5 py-1.5 rounded-pill shadow-xs" style="font-size: 0.85rem;" id="selectedCountBadge">0</span>
+                <span class="badge bg-white text-primary fw-bolder px-3 py-1 rounded-pill shadow-sm" style="font-size: 0.85rem;" id="selectedCountBadge">0</span>
                 <div class="d-flex align-items-center gap-2">
                     <span class="fw-semibold text-white" style="font-size: 0.9rem;">
                         <i class="bi bi-check2-circle me-1 text-info"></i><span id="selectedSenderText">Emails selected from:</span>
                     </span>
-                    <span class="badge bg-white text-dark bg-opacity-25 px-2.5 py-1 rounded-pill border border-white border-opacity-25" style="font-size: 0.8rem; font-weight: 500;" id="selectedSenderEmailBadge"></span>
+                    <span class="badge bg-white bg-opacity-25 text-white px-3 py-1 rounded-pill border border-white border-opacity-25" style="font-size: 0.8rem; font-weight: 500;" id="selectedSenderEmailBadge"></span>
                 </div>
             </div>
-            <div class="d-flex align-items-center gap-2">
-                <button type="button" class="btn btn-sm btn-outline-light rounded-pill px-3 py-1.5 fw-medium d-inline-flex align-items-center gap-1.5 shadow-xs" 
+            <div class="d-flex align-items-center gap-3">
+                <button type="button" class="btn btn-sm btn-light text-primary rounded-pill fw-semibold d-inline-flex align-items-center gap-2 shadow-sm" 
                         onclick="clearSelectedEmails()"
-                        style="transition: all 0.2s ease;">
+                        style="padding: 0.45rem 1rem; transition: all 0.2s ease;">
                     <i class="bi bi-x-circle"></i>
                     <span>Clear Selection</span>
                 </button>
-                <button type="button" class="btn btn-sm btn-success rounded-pill px-3.5 py-1.5 fw-semibold d-inline-flex align-items-center gap-1.5 shadow-sm" 
+                <button type="button" class="btn btn-sm btn-success rounded-pill fw-semibold d-inline-flex align-items-center gap-2 shadow-sm" 
                         id="batchAddRfqBtn" 
                         onclick="addRfqFromSelectedEmails(this)"
-                        style="background-color: #10b981; border-color: #10b981; transition: all 0.2s ease;">
+                        style="background-color: #10b981; border-color: #10b981; padding: 0.45rem 1.1rem; transition: all 0.2s ease;">
                     <i class="bi bi-plus-circle-fill"></i>
                     <span>Add RFQ for Selected (<span id="batchBtnCount">0</span>) Emails</span>
                 </button>
@@ -182,7 +249,7 @@ tr:hover .email-subject-title {
         <div class="card-header bg-white py-3 px-4 d-flex justify-content-between align-items-center border-bottom">
             <h5 class="fw-bold text-dark mb-0 d-flex align-items-center gap-2">
                 <i class="bi bi-inbox-fill text-primary"></i>
-                <span>{% if selected_category %}{% if selected_category == 'QUOTATION_REQUEST' %}Quotation Request{% elif selected_category == 'CUSTOMER_ORDER' %}Purchase Order{% elif selected_category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif selected_category == 'DISPATCH' %}Dispatch{% elif selected_category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ selected_category|title }}{% endif %} Emails{% else %}All Classified Emails{% endif %}</span>
+                <span>{% if selected_category %}{% if selected_category == 'QUOTATION_REQUEST' %}Quotation Request{% elif selected_category == 'CUSTOMER_ORDER' %}Purchase Order{% elif selected_category == 'PAYMENT_INVOICE' %}Payment / Invoice{% elif selected_category == 'DISPATCH' %}Dispatch{% elif selected_category == 'VENDOR_PRICE' %}Vendor Price{% elif selected_category == 'SUPPORT_COMPLAINT' %}Support / Complaint{% else %}{{ selected_category|title }}{% endif %} Emails{% else %}All Classified Emails{% endif %}</span>
             </h5>
             <span class="badge bg-light text-secondary border fs-6 fw-normal px-3 py-1.5 rounded-pill">{{ records|length }} record(s)</span>
         </div>
@@ -259,17 +326,26 @@ tr:hover .email-subject-title {
                             </div>
                         </td>
                         <td class="align-top py-3">
-                            <div class="mb-1">
+                            <div class="mb-1 email-category-cell" data-category="{{ record.displayed_category }}" data-sub-category="{{ record.quotation_sub_category|default:'' }}">
                             {% if record.displayed_category == 'CUSTOMER_ORDER' %}
                                 <span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-cart-check me-1"></i>Purchase Order</span>
                             {% elif record.displayed_category == 'QUOTATION_REQUEST' %}
                                 <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-file-earmark-text me-1"></i>Quotation Req.</span>
+                                {% if record.quotation_sub_category %}
+                                <div class="mt-1">
+                                    <span class="badge bg-light text-dark border border-secondary-subtle px-2 py-0.5 rounded-pill" style="font-size: 0.70rem;">
+                                        <i class="bi bi-tag me-1 text-secondary"></i>{% if record.quotation_sub_category == 'STANDARD' %}Standard{% elif record.quotation_sub_category == 'NON_STANDARD' %}Non Standard{% elif record.quotation_sub_category == 'PROJECT_PROPOSAL' %}Project Proposal{% else %}{{ record.quotation_sub_category }}{% endif %}
+                                    </span>
+                                </div>
+                                {% endif %}
                             {% elif record.displayed_category == 'ENQUIRY' %}
                                 <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-question-circle me-1"></i>Enquiry</span>
                             {% elif record.displayed_category == 'PAYMENT_INVOICE' %}
                                 <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-cash-stack me-1"></i>Payment / Invoice</span>
                             {% elif record.displayed_category == 'DISPATCH' %}
                                 <span class="badge bg-warning-subtle text-dark border border-warning-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-truck me-1"></i>Dispatch</span>
+                            {% elif record.displayed_category == 'VENDOR_PRICE' %}
+                                <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-tags me-1"></i>Vendor Price</span>
                             {% elif record.displayed_category == 'SUPPORT_COMPLAINT' %}
                                 <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-exclamation-triangle me-1"></i>Support / Complaint</span>
                             {% else %}
@@ -362,9 +438,15 @@ tr:hover .email-subject-title {
                                         </a>
                                     {% endif %}
                                 {% endif %}
+                                {% if request.user.role != 'APP_ENGINEER' %}
                                 <button type="button" class="btn btn-outline-secondary px-2.5 text-nowrap" data-bs-toggle="modal" data-bs-target="#changeCategoryModal{{ record.id }}" title="Change Category">
                                     <i class="bi bi-tag me-1"></i>Change Category
                                 </button>
+                                {% elif record.displayed_category == 'QUOTATION_REQUEST' %}
+                                <button type="button" class="btn btn-outline-secondary px-2.5 text-nowrap" data-bs-toggle="modal" data-bs-target="#changeCategoryModal{{ record.id }}" title="Change Sub Category">
+                                    <i class="bi bi-tag me-1"></i>Sub Category
+                                </button>
+                                {% endif %}
                             </div>
 
                             <!-- Full Email Detail Modal -->
@@ -406,6 +488,8 @@ tr:hover .email-subject-title {
                                                          <span class="badge bg-warning-subtle text-dark border border-warning-subtle px-3 py-1.5 rounded-pill fs-6"><i class="bi bi-truck me-1"></i>Dispatch</span>
                                                      {% elif record.displayed_category == 'SUPPORT_COMPLAINT' %}
                                                          <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-1.5 rounded-pill fs-6"><i class="bi bi-exclamation-triangle me-1"></i>Support / Complaint</span>
+                                                     {% elif record.displayed_category == 'VENDOR_PRICE' %}
+                                                         <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle px-3 py-1.5 rounded-pill fs-6"><i class="bi bi-tags me-1"></i>Vendor Price</span>
                                                      {% else %}
                                                          <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-3 py-1.5 rounded-pill fs-6"><i class="bi bi-tag me-1"></i>{{ record.displayed_category }}</span>
                                                      {% endif %}
@@ -512,28 +596,51 @@ tr:hover .email-subject-title {
                                                             <span class="badge bg-warning-subtle text-dark border border-warning-subtle px-2.5 py-1 rounded-pill"><i class="bi bi-truck me-1"></i>Dispatch</span>
                                                         {% elif record.displayed_category == 'SUPPORT_COMPLAINT' %}
                                                             <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1 rounded-pill"><i class="bi bi-exclamation-triangle me-1"></i>Support / Complaint</span>
+                                                        {% elif record.displayed_category == 'VENDOR_PRICE' %}
+                                                            <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle px-2.5 py-1 rounded-pill"><i class="bi bi-tags me-1"></i>Vendor Price</span>
                                                         {% else %}
                                                             <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2.5 py-1 rounded-pill"><i class="bi bi-tag me-1"></i>{{ record.displayed_category }}</span>
                                                         {% endif %}
                                                     </div>
                                                 </div>
+                                                {% if request.user.role != 'APP_ENGINEER' %}
                                                 <div class="mb-2">
                                                     <label for="modal_final_cat_{{ record.id }}" class="form-label text-dark fw-bold mb-1">Select New Category</label>
-                                                    <select name="final_category" id="modal_final_cat_{{ record.id }}" class="form-select">
+                                                    <select name="final_category" id="modal_final_cat_{{ record.id }}" class="form-select" onchange="toggleSubCat_{{ record.id }}(this.value)">
                                                         <option value="">-- Use AI Category ({{ record.ai_category }}) --</option>
                                                         <option value="CUSTOMER_ORDER" {% if record.final_category == 'CUSTOMER_ORDER' or record.displayed_category == 'CUSTOMER_ORDER' and not record.final_category %}selected{% endif %}>Purchase Order</option>
                                                         <option value="QUOTATION_REQUEST" {% if record.final_category == 'QUOTATION_REQUEST' or record.displayed_category == 'QUOTATION_REQUEST' and not record.final_category %}selected{% endif %}>Quotation Request</option>
                                                         <option value="PAYMENT_INVOICE" {% if record.final_category == 'PAYMENT_INVOICE' or record.displayed_category == 'PAYMENT_INVOICE' and not record.final_category %}selected{% endif %}>Payment / Invoice</option>
                                                         <option value="DISPATCH" {% if record.final_category == 'DISPATCH' or record.displayed_category == 'DISPATCH' and not record.final_category %}selected{% endif %}>Dispatch</option>
+                                                        <option value="VENDOR_PRICE" {% if record.final_category == 'VENDOR_PRICE' or record.displayed_category == 'VENDOR_PRICE' and not record.final_category %}selected{% endif %}>Vendor Price</option>
                                                         <option value="SUPPORT_COMPLAINT" {% if record.final_category == 'SUPPORT_COMPLAINT' or record.displayed_category == 'SUPPORT_COMPLAINT' and not record.final_category %}selected{% endif %}>Support / Complaint</option>
                                                         <option value="OTHERS" {% if record.final_category == 'OTHERS' or record.displayed_category == 'OTHERS' and not record.final_category %}selected{% endif %}>Others</option>
                                                     </select>
                                                 </div>
+                                                {% endif %}
+                                                <div class="mb-2 mt-3" id="sub_cat_wrap_{{ record.id }}" style="{% if record.displayed_category == 'QUOTATION_REQUEST' %}display: block;{% else %}display: none;{% endif %}">
+                                                    <label for="modal_sub_cat_{{ record.id }}" class="form-label text-dark fw-bold mb-1">Quotation Sub Category</label>
+                                                    <select name="quotation_sub_category" id="modal_sub_cat_{{ record.id }}" class="form-select">
+                                                        <option value="">-- Select Sub Category --</option>
+                                                        <option value="STANDARD" {% if record.quotation_sub_category == 'STANDARD' %}selected{% endif %}>Standard (3 Days)</option>
+                                                        <option value="NON_STANDARD" {% if record.quotation_sub_category == 'NON_STANDARD' %}selected{% endif %}>Non Standard (5 Days)</option>
+                                                        <option value="PROJECT_PROPOSAL" {% if record.quotation_sub_category == 'PROJECT_PROPOSAL' %}selected{% endif %}>Project Proposal (10 Days)</option>
+                                                    </select>
+                                                </div>
+                                                <script>
+                                                    function toggleSubCat_{{ record.id }}(val) {
+                                                        var wrap = document.getElementById('sub_cat_wrap_{{ record.id }}');
+                                                        if (!wrap) return;
+                                                        var aiCat = '{{ record.ai_category }}';
+                                                        var isQuotation = (val === 'QUOTATION_REQUEST') || (val === '' && aiCat === 'QUOTATION_REQUEST');
+                                                        wrap.style.display = isQuotation ? 'block' : 'none';
+                                                    }
+                                                </script>
                                             </div>
                                             <div class="modal-footer bg-light py-2.5">
                                                 <button type="button" class="btn btn-secondary btn-sm px-3" data-bs-dismiss="modal">Cancel</button>
                                                 <button type="submit" class="btn btn-primary btn-sm px-3 shadow-sm">
-                                                    <i class="bi bi-check-lg me-1"></i>Save Category
+                                                    <i class="bi bi-check-lg me-1"></i>{% if request.user.role == 'APP_ENGINEER' %}Save Sub Category{% else %}Save Category{% endif %}
                                                 </button>
                                             </div>
                                         </form>
@@ -858,6 +965,66 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
     });
+
+    (function initLiveCategorySync() {
+        var rows = document.querySelectorAll('tr[data-record-id]');
+        if (!rows.length) return;
+        var ids = Array.prototype.map.call(rows, function(r) { return r.getAttribute('data-record-id'); }).filter(Boolean);
+        if (!ids.length) return;
+        var liveUrl = "{% url 'email_classifier:live_status' %}";
+
+        function buildCategoryHtml(cat, sub) {
+            if (cat === 'CUSTOMER_ORDER') {
+                return '<span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-cart-check me-1"></i>Purchase Order</span>';
+            }
+            if (cat === 'QUOTATION_REQUEST') {
+                var html = '<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-file-earmark-text me-1"></i>Quotation Req.</span>';
+                if (sub) {
+                    var subLabel = sub === 'STANDARD' ? 'Standard' : (sub === 'NON_STANDARD' ? 'Non Standard' : (sub === 'PROJECT_PROPOSAL' ? 'Project Proposal' : sub));
+                    html += '<div class="mt-1"><span class="badge bg-light text-dark border border-secondary-subtle px-2 py-0.5 rounded-pill" style="font-size: 0.70rem;"><i class="bi bi-tag me-1 text-secondary"></i>' + subLabel + '</span></div>';
+                }
+                return html;
+            }
+            if (cat === 'PAYMENT') {
+                return '<span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-credit-card me-1"></i>Payment</span>';
+            }
+            if (cat === 'DISPATCH') {
+                return '<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-truck me-1"></i>Dispatch</span>';
+            }
+            if (cat === 'SUPPORT') {
+                return '<span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-exclamation-triangle me-1"></i>Support</span>';
+            }
+            return '<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-2.5 py-1 rounded-pill" style="font-size: 0.78rem;"><i class="bi bi-envelope me-1"></i>Others</span>';
+        }
+
+        function pollCategories() {
+            if (document.hidden) return;
+            fetch(liveUrl + '?ids=' + encodeURIComponent(ids.join(',')), { credentials: 'same-origin' })
+                .then(function(res) { return res.ok ? res.json() : null; })
+                .then(function(data) {
+                    if (!data || !data.records) return;
+                    Object.keys(data.records).forEach(function(id) {
+                        var rec = data.records[id];
+                        var row = document.getElementById('emailRow' + id);
+                        if (!row) return;
+                        var cell = row.querySelector('.email-category-cell');
+                        if (!cell) return;
+                        var curCat = cell.getAttribute('data-category') || '';
+                        var curSub = cell.getAttribute('data-sub-category') || '';
+                        var newCat = rec.displayed_category || '';
+                        var newSub = rec.quotation_sub_category || '';
+                        if (curCat !== newCat || curSub !== newSub) {
+                            cell.setAttribute('data-category', newCat);
+                            cell.setAttribute('data-sub-category', newSub);
+                            cell.innerHTML = buildCategoryHtml(newCat, newSub);
+                        }
+                    });
+                })
+                .catch(function() {});
+        }
+
+        setInterval(pollCategories, 5000);
+    })();
 });
 </script>
 

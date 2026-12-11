@@ -9,14 +9,38 @@ class EmailRecord(models.Model):
         QUOTATION_REQUEST = 'QUOTATION_REQUEST', 'Quotation Request'
         PAYMENT_INVOICE = 'PAYMENT_INVOICE', 'Payment / Invoice'
         DISPATCH = 'DISPATCH', 'Dispatch'
+        VENDOR_PRICE = 'VENDOR_PRICE', 'Vendor Price'
         SUPPORT_COMPLAINT = 'SUPPORT_COMPLAINT', 'Support / Complaint'
         OTHERS = 'OTHERS', 'Others'
+
+    class QuotationSubCategory(models.TextChoices):
+        STANDARD = 'STANDARD', 'Standard'
+        NON_STANDARD = 'NON_STANDARD', 'Non Standard'
+        PROJECT_PROPOSAL = 'PROJECT_PROPOSAL', 'Project Proposal'
 
     sender = models.EmailField(blank=True)
     subject = models.CharField(max_length=255)
     body = models.TextField()
     ai_category = models.CharField(max_length=30, choices=Category.choices, db_index=True)
     final_category = models.CharField(max_length=30, choices=Category.choices, blank=True, db_index=True)
+    class VendorPriceTag(models.TextChoices):
+        PRIORITY = 'PRIORITY', 'Priority'
+        FOCUS = 'FOCUS', 'Focus'
+
+    quotation_sub_category = models.CharField(
+        max_length=30,
+        choices=QuotationSubCategory.choices,
+        blank=True,
+        default='',
+        db_index=True,
+    )
+    vendor_price_tag = models.CharField(
+        max_length=20,
+        choices=VendorPriceTag.choices,
+        blank=True,
+        default='',
+        db_index=True,
+    )
     confidence = models.FloatField(default=0)
     reason = models.TextField(blank=True)
     important_details = models.TextField(blank=True)

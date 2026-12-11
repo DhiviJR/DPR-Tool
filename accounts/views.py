@@ -14,7 +14,7 @@ from customers.models import Customer, Region
 from suppliers.models import Supplier
 from dpr.models import DPR
 from products.models import CustomerProduct, SupplierProduct, ProductType, ProductTypeSpecField
-from rfq.models import RFQ, RFQProduct, RFQSupplierPrice, RFQQuotation, RFQEmailMessage
+from rfq.models import RFQ, RFQProduct, RFQSupplierPrice, RFQQuotation, RFQEmailMessage, RFQQuotationApprovalLog
 from .email_services import send_threaded_rfq_email, sync_rfq_inbox, check_customer_email_match
 from django.http import HttpResponse, JsonResponse, Http404
 from django.db import transaction
@@ -976,11 +976,12 @@ def _get_default_rfq_quotation_terms(rfq, products):
         installation_str,
         'Discount : Negotiable',
         f'Quotation Validity : This offer is Valid till {valid_till}',
-        f'Purchase Order : Purchase Order must be send to {settings.DEFAULT_FROM_EMAIL}',
+        'Purchase Order : Purchase Order must be send to info@mesinstruments.co.in',
         'Cancellation: Once Order confirmed, orders cannot be cancelled or altered.',
         'Force Majeure: The Company is not liable for delay or failure due to natural calamities, strikes, or transport issues.',
         'Confidentiality: All technical documents and data shared are confidential and shall not be disclosed without consent.',
         'Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.',
+        'Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.',
     ]
     return terms
 
@@ -1887,7 +1888,124 @@ def dashboard(request):
     cust_collection_pct = _pct(float(total_cust_received_val), float(total_cust_invoice_val))
     supp_payment_pct = _pct(float(total_supp_received_val), float(total_supp_invoice_val))
 
+    ae_data = None
+    if getattr(request.user, 'role', '') == 'APP_ENGINEER':
+        from datetime import datetime, time as dt_time
+        from email_classifier.models import EmailRecord
+        week_start = today - timedelta(days=6)
+        tz = timezone.get_current_timezone()
+        today_start = timezone.make_aware(datetime.combine(today, dt_time.min), tz)
+        tomorrow_start = today_start + timedelta(days=1)
+        week_start_dt = timezone.make_aware(datetime.combine(week_start, dt_time.min), tz)
+
+        # Email stats & lists (only RFQ and PO mails for Application Engineer)
+        ae_cats = ['QUOTATION_REQUEST', 'CUSTOMER_ORDER']
+        ae_email_base = EmailRecord.objects.filter(
+            Q(final_category__in=ae_cats) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) & Q(ai_category__in=ae_cats))
+        )
+        today_emails_qs = ae_email_base.filter(received_at__gte=today_start, received_at__lt=tomorrow_start).order_by('-received_at')
+        total_emails_qs = ae_email_base.order_by('-received_at')
+        week_emails_qs = ae_email_base.filter(received_at__gte=week_start_dt)
+
+        today_email_assigned = today_emails_qs.count()
+        today_email_completed = today_emails_qs.filter(Q(is_added_to_rfq=True) | Q(is_added_to_po=True)).count()
+        week_email_assigned = week_emails_qs.count()
+        week_email_completed = week_emails_qs.filter(Q(is_added_to_rfq=True) | Q(is_added_to_po=True)).count()
+
+        # RFQ stats & lists
+        today_rfqs_qs = RFQ.objects.filter(mail_date=today).select_related('customer').order_by('-created_at')
+        total_rfqs_qs = RFQ.objects.select_related('customer').order_by('-created_at')
+        week_rfqs_qs = RFQ.objects.filter(mail_date__gte=week_start)
+
+        today_rfq_assigned = today_rfqs_qs.count()
+        today_rfq_completed = today_rfqs_qs.filter(quotation_email_sent=True).count()
+        week_rfq_assigned = week_rfqs_qs.count()
+        week_rfq_completed = week_rfqs_qs.filter(quotation_email_sent=True).count()
+
+        # DPR stats & lists
+        today_dprs_qs = DPR.objects.filter(created_at__gte=today_start, created_at__lt=tomorrow_start).select_related('customer').order_by('-created_at')
+        total_dprs_qs = DPR.objects.select_related('customer').order_by('-created_at')
+        week_dprs_qs = DPR.objects.filter(created_at__gte=week_start_dt)
+
+        today_dpr_assigned = today_dprs_qs.count()
+        today_dpr_completed = sum(
+            1 for d in today_dprs_qs
+            if d.cust_qty_ordered > 0 and d.customer_qty_delivered >= d.cust_qty_ordered
+        )
+        week_dpr_assigned = week_dprs_qs.count()
+        week_dpr_completed = sum(
+            1 for d in week_dprs_qs
+            if d.cust_qty_ordered > 0 and d.customer_qty_delivered >= d.cust_qty_ordered
+        )
+
+        ae_data = {
+            'today_emails': list(today_emails_qs[:30]),
+            'today_email_count': today_email_assigned,
+            'total_emails': list(total_emails_qs[:50]),
+            'total_email_count': total_emails_qs.count(),
+            'today_rfqs': list(today_rfqs_qs[:30]),
+            'today_rfq_count': today_rfq_assigned,
+            'total_rfqs': list(total_rfqs_qs[:50]),
+            'total_rfq_count': total_rfqs_qs.count(),
+            'today_dprs': list(today_dprs_qs[:30]),
+            'today_dpr_count': today_dpr_assigned,
+            'total_dprs': list(total_dprs_qs[:50]),
+            'total_dpr_count': total_dprs_qs.count(),
+            'perf': {
+                'today_email_assigned': today_email_assigned,
+                'today_email_completed': today_email_completed,
+                'today_email_pct': _pct(today_email_completed, today_email_assigned),
+                'week_email_assigned': week_email_assigned,
+                'week_email_completed': week_email_completed,
+                'week_email_pct': _pct(week_email_completed, week_email_assigned),
+                'today_rfq_assigned': today_rfq_assigned,
+                'today_rfq_completed': today_rfq_completed,
+                'today_rfq_pct': _pct(today_rfq_completed, today_rfq_assigned),
+                'week_rfq_assigned': week_rfq_assigned,
+                'week_rfq_completed': week_rfq_completed,
+                'week_rfq_pct': _pct(week_rfq_completed, week_rfq_assigned),
+                'today_dpr_assigned': today_dpr_assigned,
+                'today_dpr_completed': today_dpr_completed,
+                'today_dpr_pct': _pct(today_dpr_completed, today_dpr_assigned),
+                'week_dpr_assigned': week_dpr_assigned,
+                'week_dpr_completed': week_dpr_completed,
+                'week_dpr_pct': _pct(week_dpr_completed, week_dpr_assigned),
+                'today_assigned_total': today_email_assigned + today_rfq_assigned + today_dpr_assigned,
+                'today_completed_total': today_email_completed + today_rfq_completed + today_dpr_completed,
+                'today_overall_pct': _pct(today_email_completed + today_rfq_completed + today_dpr_completed, today_email_assigned + today_rfq_assigned + today_dpr_assigned),
+                'week_assigned_total': week_email_assigned + week_rfq_assigned + week_dpr_assigned,
+                'week_completed_total': week_email_completed + week_rfq_completed + week_dpr_completed,
+                'week_overall_pct': _pct(week_email_completed + week_rfq_completed + week_dpr_completed, week_email_assigned + week_rfq_assigned + week_dpr_assigned),
+            }
+        }
+
+    pending_quotation_approvals = []
+    if getattr(request.user, 'role', '') == 'ADMIN' or request.user.is_superuser:
+        try:
+            pending_quotation_approvals = list(
+                RFQ.objects
+                .filter(quotation_approval_status=RFQ.APPROVAL_PENDING)
+                .select_related('customer', 'quotation_approval_requested_by')
+                .order_by('quotation_approval_requested_at', 'id')
+            )
+            for pending_rfq in pending_quotation_approvals:
+                latest_pending_quotation = RFQQuotation.objects.filter(
+                    rfq=pending_rfq
+                ).order_by('-created_at', '-id').first()
+                pending_rfq.approval_quotation_no = (
+                    latest_pending_quotation.quotation_number if latest_pending_quotation else ''
+                )
+                pending_rfq.approval_quotation_id = (
+                    latest_pending_quotation.id if latest_pending_quotation else ''
+                )
+        except Exception:
+            pending_quotation_approvals = []
+
     return render(request, 'dashboard.html', {
+        'ae_data': ae_data,
+        'pending_quotation_approvals': pending_quotation_approvals,
+        'pending_quotation_approvals_count': len(pending_quotation_approvals),
         'total_dpr_count': total_dpr_count,
         'total_rfq_count': total_rfq_count,
         'total_customer_products': total_customer_products,
@@ -2079,7 +2197,7 @@ def _ensure_default_supplier_products(dpr):
     return supplier_orders
 
 
-@role_required('ADMIN', 'PURCHASE')
+@role_required('ADMIN', 'PURCHASE', 'APP_ENGINEER')
 def dpr_view(request):
     confirmation_filter = request.GET.get('confirmation')
     case_filter = request.GET.get('case', '')
@@ -2278,6 +2396,19 @@ def dpr_view(request):
     for dpr in dprs:
         dpr.has_bunch_docs = dpr.id in dpr_ids_with_docs
 
+    today_local = timezone.localdate()
+    today_dprs = [
+        d for d in dprs
+        if d.created_at and timezone.localtime(d.created_at).date() == today_local
+    ]
+    tab_filter = (request.GET.get('tab') or 'all').strip().lower()
+    tab_counts = {
+        'all': len(dprs),
+        'today': len(today_dprs),
+    }
+    if tab_filter == 'today':
+        dprs = today_dprs
+
     return render(
         request,
         'dpr_view.html',
@@ -2285,6 +2416,8 @@ def dpr_view(request):
             'dprs': dprs,
             'is_mail_filter': is_mail_filter,
             'case_filter': case_filter,
+            'tab_filter': tab_filter,
+            'tab_counts': tab_counts,
         }
     )
 
@@ -5210,7 +5343,7 @@ def export_customer_master(request):
     return response
 
 
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def rfq_details(request):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -5428,7 +5561,8 @@ def rfq_details(request):
                         enquiry_details=enquiry_details,
                         remarks=remarks or None,
                         attachment=None,
-                        source_email=source_email_obj
+                        source_email=source_email_obj,
+                        quotation_sub_category=(source_email_obj.quotation_sub_category if source_email_obj else '')
                     )
                     from rfq.models import RFQAttachment
                     first_saved_att = None
@@ -5662,6 +5796,14 @@ def rfq_details(request):
                 rfq = RFQ.objects.select_related('customer').prefetch_related('products').get(pk=rfq_id)
             except RFQ.DoesNotExist:
                 raise Http404
+
+            if (getattr(request.user, 'role', '') == 'APP_ENGINEER'
+                    and not rfq.is_quotation_approved):
+                messages.error(
+                    request,
+                    'The quotation must be approved by the admin before the mail can be sent.'
+                )
+                return redirect('rfq_details')
 
             customer_email = request.POST.get('customer_email', '').strip()
             quotation_email_subject = request.POST.get('quotation_email_subject', '').strip()
@@ -5984,7 +6126,15 @@ def rfq_details(request):
     confirmed_rfqs.sort(key=_rfq_color_rank)
     overdue_rfqs.sort(key=_rfq_color_rank)
 
-    if status_filter == 'pending':
+    today_local = timezone.localdate()
+    today_rfqs = [
+        r for r in all_rfqs
+        if r.created_at and timezone.localtime(r.created_at).date() == today_local
+    ]
+
+    if status_filter == 'today':
+        rfqs_to_display = today_rfqs
+    elif status_filter == 'pending':
         rfqs_to_display = pending_rfqs
     elif status_filter == 'confirmed':
         rfqs_to_display = confirmed_rfqs
@@ -5993,8 +6143,13 @@ def rfq_details(request):
     else:
         rfqs_to_display = all_rfqs
 
+    rfq_id_filter = request.GET.get('rfq_id', '').strip()
+    if rfq_id_filter.isdigit():
+        rfqs_to_display = [r for r in all_rfqs if r.id == int(rfq_id_filter)]
+
     tab_counts = {
         'all': len(all_rfqs),
+        'today': len(today_rfqs),
         'pending': len(pending_rfqs),
         'confirmed': len(confirmed_rfqs),
         'overdue': len(overdue_rfqs),
@@ -6201,7 +6356,7 @@ def rfq_details(request):
     })
 
 
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def rfq_quotation_download(request, rfq_id):
     try:
         rfq = RFQ.objects.select_related('customer').get(pk=rfq_id)
@@ -6341,7 +6496,24 @@ def rfq_quotation_download(request, rfq_id):
             id__in=quotation_product_ids_to_mark
         ).update(quotation_prepared=True)
         rfq.quotation_prepared = True
-        rfq.save(update_fields=['quotation_prepared'])
+        update_fields = ['quotation_prepared']
+        # A newly prepared / revised quotation always needs a fresh admin approval.
+        if getattr(request.user, 'role', '') == 'APP_ENGINEER' and rfq.quotation_approval_status != RFQ.APPROVAL_NONE:
+            rfq.quotation_approval_status = RFQ.APPROVAL_NONE
+            rfq.quotation_approval_requested_at = None
+            rfq.quotation_approval_requested_by = None
+            rfq.quotation_approval_decided_at = None
+            rfq.quotation_approval_decided_by = None
+            rfq.quotation_approval_remarks = None
+            update_fields += [
+                'quotation_approval_status',
+                'quotation_approval_requested_at',
+                'quotation_approval_requested_by',
+                'quotation_approval_decided_at',
+                'quotation_approval_decided_by',
+                'quotation_approval_remarks',
+            ]
+        rfq.save(update_fields=update_fields)
     response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
     if quotation_record:
         response['X-Quotation-Id'] = str(quotation_record.id)
@@ -6349,6 +6521,278 @@ def rfq_quotation_download(request, rfq_id):
         response['Access-Control-Expose-Headers'] = 'X-Quotation-Id, X-Quotation-Number, Content-Disposition'
     response.set_cookie('rfq_quotation_downloaded', 'true', path='/')
     return response
+
+
+def _latest_rfq_quotation(rfq):
+    """Latest quotation record prepared for an RFQ (may be an unsent revision)."""
+    return RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at', '-id').first()
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def rfq_approval_statuses(request):
+    """Return current quotation approval statuses for the requested RFQ IDs."""
+    raw_ids = (request.GET.get('rfq_ids') or '').strip()
+    ids = [int(p.strip()) for p in raw_ids.split(',') if p.strip().isdigit()]
+    if not ids:
+        return JsonResponse({'statuses': {}})
+    rfqs = RFQ.objects.filter(id__in=ids).prefetch_related('products', 'quotations')
+    statuses = {}
+    for rfq in rfqs:
+        products = list(rfq.products.all())
+        has_products = len(products) > 0
+        has_prices = any(p.price_known and p.value and p.value > 0 for p in products)
+        has_email_sent_quote = any(q.email_sent for q in rfq.quotations.all())
+        has_sent_email = (
+            bool(rfq.email_sent_date)
+            or rfq.quotation_email_sent
+            or has_email_sent_quote
+            or any(p.quotation_email_sent for p in products)
+        )
+        statuses[str(rfq.id)] = {
+            'status': rfq.quotation_approval_status,
+            'remarks': rfq.quotation_approval_remarks or '',
+            'has_sent_email': bool(has_sent_email),
+            'can_send_mail': bool(has_products and has_prices),
+            'has_products': bool(has_products),
+            'rfq_no': rfq.rfq_no or '',
+        }
+    return JsonResponse({'statuses': statuses})
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def rfq_send_for_approval(request, rfq_id):
+    """Application Engineer sends the prepared quotation to the admin for approval."""
+    if request.method != 'POST':
+        messages.error(request, 'Invalid request method.')
+        return redirect('rfq_details')
+
+    try:
+        rfq = RFQ.objects.get(pk=rfq_id)
+    except RFQ.DoesNotExist:
+        messages.error(request, 'RFQ not found.')
+        return redirect('rfq_details')
+
+    try:
+        if rfq.quotation_approval_status == RFQ.APPROVAL_PENDING:
+            messages.info(request, f'Quotation for {rfq.rfq_no} is already waiting for admin approval.')
+            return redirect('rfq_details')
+
+        if not RFQQuotation.objects.filter(rfq=rfq).exists():
+            messages.error(
+                request,
+                f'Prepare the quotation for {rfq.rfq_no} before sending it for approval.'
+            )
+            return redirect('rfq_details')
+
+        now = timezone.now()
+        latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
+
+        rfq.quotation_approval_status = RFQ.APPROVAL_PENDING
+        rfq.quotation_approval_requested_at = now
+        rfq.quotation_approval_requested_by = request.user
+        rfq.quotation_approval_decided_at = None
+        rfq.quotation_approval_decided_by = None
+        rfq.quotation_approval_remarks = None
+        rfq.save(update_fields=[
+            'quotation_approval_status',
+            'quotation_approval_requested_at',
+            'quotation_approval_requested_by',
+            'quotation_approval_decided_at',
+            'quotation_approval_decided_by',
+            'quotation_approval_remarks',
+        ])
+
+        RFQQuotationApprovalLog.objects.create(
+            rfq=rfq,
+            rfq_no=rfq.rfq_no or '',
+            quotation=latest_quotation,
+            quotation_no=latest_quotation.quotation_number if latest_quotation else '',
+            customer_name=(getattr(rfq.customer, 'customer_name', None) or str(rfq.customer)) if rfq.customer else '',
+            status=RFQ.APPROVAL_PENDING,
+            requested_by=request.user,
+            requested_by_username=request.user.username,
+            requested_at=now,
+        )
+        messages.success(
+            request,
+            f'Quotation for {rfq.rfq_no} sent to the admin for approval.'
+        )
+    except Exception as exc:
+        messages.error(request, f'Could not send the quotation for approval: {exc}')
+
+    return redirect('rfq_details')
+
+
+@login_required
+@role_required('ADMIN')
+def rfq_quotation_approval(request, rfq_id):
+    """Admin accepts or denies a quotation approval request (remarks required to deny)."""
+    if request.method != 'POST':
+        messages.error(request, 'Invalid request method.')
+        return redirect('rfq_details')
+
+    try:
+        rfq = RFQ.objects.get(pk=rfq_id)
+    except RFQ.DoesNotExist:
+        messages.error(request, 'RFQ not found.')
+        return redirect('rfq_details')
+
+    decision = (request.POST.get('decision') or '').strip().lower()
+    remarks = (request.POST.get('remarks') or '').strip()
+
+    try:
+        if decision not in ('accept', 'deny'):
+            messages.error(request, 'Invalid approval action.')
+        elif rfq.quotation_approval_status != RFQ.APPROVAL_PENDING:
+            messages.warning(request, f'There is no pending quotation approval for {rfq.rfq_no}.')
+        elif decision == 'deny' and not remarks:
+            messages.error(request, 'Remarks are required when denying a quotation.')
+        else:
+            now = timezone.now()
+            new_status = (
+                RFQ.APPROVAL_APPROVED if decision == 'accept' else RFQ.APPROVAL_DENIED
+            )
+            rfq.quotation_approval_status = new_status
+            rfq.quotation_approval_remarks = remarks or None
+            rfq.quotation_approval_decided_at = now
+            rfq.quotation_approval_decided_by = request.user
+            rfq.save(update_fields=[
+                'quotation_approval_status',
+                'quotation_approval_remarks',
+                'quotation_approval_decided_at',
+                'quotation_approval_decided_by',
+            ])
+
+            pending_log = RFQQuotationApprovalLog.objects.filter(
+                rfq=rfq,
+                status=RFQ.APPROVAL_PENDING,
+            ).order_by('-requested_at', '-id').first()
+            if pending_log:
+                pending_log.status = new_status
+                pending_log.decided_by = request.user
+                pending_log.decided_by_username = request.user.username
+                pending_log.decided_at = now
+                pending_log.remarks = remarks or None
+                pending_log.save(update_fields=[
+                    'status',
+                    'decided_by',
+                    'decided_by_username',
+                    'decided_at',
+                    'remarks',
+                ])
+            else:
+                latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
+                RFQQuotationApprovalLog.objects.create(
+                    rfq=rfq,
+                    rfq_no=rfq.rfq_no or '',
+                    quotation=latest_quotation,
+                    quotation_no=latest_quotation.quotation_number if latest_quotation else '',
+                    customer_name=(getattr(rfq.customer, 'customer_name', None) or str(rfq.customer)) if rfq.customer else '',
+                    status=new_status,
+                    requested_by=rfq.quotation_approval_requested_by,
+                    requested_by_username=(
+                        rfq.quotation_approval_requested_by.username
+                        if rfq.quotation_approval_requested_by else ''
+                    ),
+                    requested_at=rfq.quotation_approval_requested_at or now,
+                    decided_by=request.user,
+                    decided_by_username=request.user.username,
+                    decided_at=now,
+                    remarks=remarks or None,
+                )
+            if decision == 'accept':
+                messages.success(
+                    request,
+                    f'Quotation for {rfq.rfq_no} approved. The Application Engineer can now send the mail.'
+                )
+            else:
+                messages.warning(
+                    request,
+                    f'Quotation for {rfq.rfq_no} denied. The Application Engineer must revise it.'
+                )
+    except Exception as exc:
+        messages.error(request, f'Could not update the quotation approval: {exc}')
+
+    referer = request.META.get('HTTP_REFERER')
+    if referer and 'quotation-approval' not in referer:
+        return redirect(referer)
+    return redirect('rfq_details')
+
+
+@login_required
+@role_required('ADMIN')
+@login_required
+def rfq_sla_alerts(request):
+    """Return pending RFQs that have met or exceeded their sub-category SLA days (Admin only)."""
+    user = request.user
+    is_admin_user = user.is_superuser or getattr(user, 'role', '') == 'ADMIN'
+    if not is_admin_user:
+        return JsonResponse({'alerts': [], 'count': 0})
+
+    today = timezone.localdate()
+    pending_rfqs = RFQ.objects.filter(
+        quotation_email_sent=False,
+        quotation_sub_category__in=list(RFQ.QUOTATION_SUB_CATEGORY_SLA_DAYS.keys()),
+    ).select_related('customer').order_by('mail_date', 'id')
+
+    alerts = []
+    for rfq in pending_rfqs:
+        sla_days = RFQ.QUOTATION_SUB_CATEGORY_SLA_DAYS.get(rfq.quotation_sub_category)
+        if not sla_days or not rfq.mail_date:
+            continue
+        days_pending = (today - rfq.mail_date).days
+        if days_pending >= sla_days:
+            alerts.append({
+                'id': rfq.id,
+                'rfq_no': rfq.rfq_no or f'RFQ-{rfq.id}',
+                'customer': rfq.customer.name if rfq.customer else '',
+                'sub_category': rfq.quotation_sub_category,
+                'sub_category_label': rfq.get_quotation_sub_category_display(),
+                'days_pending': days_pending,
+                'sla_days': sla_days,
+                'mail_date': rfq.mail_date.strftime('%d %b %Y'),
+                'url': reverse('rfq_details') + f'?q={rfq.rfq_no or rfq.id}',
+            })
+    return JsonResponse({'alerts': alerts, 'count': len(alerts)})
+
+
+def rfq_pending_approvals(request):
+    """JSON list of quotations waiting for admin approval (used by the dashboard pop-up)."""
+    try:
+        pending = (
+            RFQ.objects
+            .filter(quotation_approval_status=RFQ.APPROVAL_PENDING)
+            .select_related('customer', 'quotation_approval_requested_by')
+            .order_by('quotation_approval_requested_at', 'id')
+        )
+        items = []
+        for rfq in pending:
+            latest = _latest_rfq_quotation(rfq)
+            items.append({
+                'id': rfq.id,
+                'rfq_no': rfq.rfq_no or '',
+                'customer': rfq.customer.customer_name if rfq.customer else '',
+                'quotation_no': latest.quotation_number if latest else '',
+                'quotation_id': latest.id if latest else None,
+                'requested_by': getattr(rfq.quotation_approval_requested_by, 'username', '') or '',
+                'requested_at': (
+                    timezone.localtime(rfq.quotation_approval_requested_at).strftime('%d %b %Y, %I:%M %p')
+                    if rfq.quotation_approval_requested_at else ''
+                ),
+                'approval_url': reverse('rfq_quotation_approval', args=[rfq.id]),
+                'download_url': (
+                    f"/rfq/{rfq.id}/quotation/download/?quotation_id={latest.id}"
+                    if latest else f"/rfq/{rfq.id}/quotation/download/"
+                ),
+            })
+        return JsonResponse({'status': 'success', 'count': len(items), 'items': items})
+    except Exception as exc:
+        return JsonResponse(
+            {'status': 'error', 'message': f'Could not load approval requests: {exc}'},
+            status=500
+        )
 
 
 @role_required('ADMIN')
@@ -9576,7 +10020,7 @@ def get_rfq_email_thread(request, rfq_id):
 
 
 @login_required
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def send_rfq_email_reply(request, rfq_id):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Invalid request method.'}, status=405)
@@ -9585,6 +10029,13 @@ def send_rfq_email_reply(request, rfq_id):
         rfq = RFQ.objects.get(id=rfq_id)
     except RFQ.DoesNotExist:
         return JsonResponse({'status': 'error', 'message': 'RFQ not found.'}, status=404)
+
+    if (getattr(request.user, 'role', '') == 'APP_ENGINEER'
+            and not rfq.is_quotation_approved):
+        return JsonResponse({
+            'status': 'error',
+            'message': 'The quotation must be approved by the admin before this mail can be sent.'
+        }, status=403)
 
     to_emails_raw = request.POST.get('to_emails', '').strip()
     cc_emails_raw = request.POST.get('cc_emails', '').strip()
@@ -11458,3 +11909,42 @@ def email_settings_view(request):
         'current_password': current_password,
     })
 
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def ae_section_details(request, section):
+    """Dedicated Today & Total detail page for Application Engineer (email, rfq, dpr)."""
+    section = (section or '').strip().lower()
+    if section not in ('email', 'rfq', 'dpr'):
+        return redirect('dashboard')
+
+    today = timezone.localdate()
+    today_items = []
+    total_items = []
+
+    if section == 'email':
+        from email_classifier.models import EmailRecord
+        ae_cats = ['Quotation Request', 'Purchase Order']
+        base_qs = EmailRecord.objects.filter(
+            Q(final_category__in=ae_cats) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) & Q(ai_category__in=ae_cats))
+        ).order_by('-received_at')
+        today_items = base_qs.filter(received_at__date=today)
+        total_items = base_qs
+    elif section == 'rfq':
+        base_qs = RFQ.objects.select_related('customer').order_by('-created_at')
+        today_items = base_qs.filter(created_at__date=today)
+        total_items = base_qs
+    elif section == 'dpr':
+        base_qs = DPR.objects.select_related('customer').order_by('-created_at')
+        today_items = base_qs.filter(created_at__date=today)
+        total_items = base_qs
+
+    return render(request, 'ae_section_details.html', {
+        'section': section,
+        'today_items': today_items,
+        'total_items': total_items,
+        'today_count': today_items.count(),
+        'total_count': total_items.count(),
+    })

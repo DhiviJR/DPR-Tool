@@ -3,6 +3,7 @@ import re
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -28,12 +29,26 @@ def dashboard(request):
     date_filter = request.GET.get('date_filter', 'all')
     start_date = request.GET.get('start_date', '')
     end_date = request.GET.get('end_date', '')
+    sub_category = request.GET.get('sub_category', 'ALL')
+    vp_tag = request.GET.get('vp_tag', 'ALL')
+    tab = request.GET.get('tab', 'all')
 
     non_cust_q = Q()
     for pat in NON_CUSTOMER_SENDER_PATTERNS:
         non_cust_q |= Q(sender__icontains=pat)
 
     base_records = EmailRecord.objects.all()
+
+    # Application Engineer only works on RFQ / PO mails. A mail that an admin
+    # re-categorised to Quotation Request / Purchase Order (final_category) is
+    # included even when the AI category was something else.
+    is_app_engineer = getattr(request.user, 'role', '') == 'APP_ENGINEER'
+    if is_app_engineer:
+        base_records = base_records.filter(
+            Q(final_category__in=['QUOTATION_REQUEST', 'VENDOR_PRICE', 'CUSTOMER_ORDER']) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) &
+             Q(ai_category__in=['QUOTATION_REQUEST', 'ENQUIRY', 'VENDOR_PRICE', 'CUSTOMER_ORDER']))
+        )
 
     # Smart Date Filtering
     now = timezone.now()
@@ -70,11 +85,34 @@ def dashboard(request):
     records = base_records.order_by('-received_at', '-id')
     total_emails_count = records.count()
 
+    qr_all_count = 0
+    qr_priority_count = 0
+    qr_focus_count = 0
     if selected_category == 'QUOTATION_REQUEST':
         records = records.filter(
             (Q(ai_category__in=['QUOTATION_REQUEST', 'ENQUIRY']) & ~non_cust_q) |
             Q(final_category__in=['QUOTATION_REQUEST', 'ENQUIRY'])
         )
+        if sub_category in ('STANDARD', 'NON_STANDARD', 'PROJECT_PROPOSAL'):
+            records = records.filter(quotation_sub_category=sub_category)
+        else:
+            sub_category = 'ALL'
+
+        overdue_q = Q(is_added_to_rfq=False) & (
+            (Q(quotation_sub_category='STANDARD') & Q(received_at__lte=now - datetime.timedelta(days=3))) |
+            (Q(quotation_sub_category='NON_STANDARD') & Q(received_at__lte=now - datetime.timedelta(days=5))) |
+            (Q(quotation_sub_category='PROJECT_PROPOSAL') & Q(received_at__lte=now - datetime.timedelta(days=10)))
+        )
+        qr_all_count = records.count()
+        qr_priority_count = records.filter(vendor_price_tag='PRIORITY').count()
+        qr_focus_count = records.filter(vendor_price_tag='FOCUS').count()
+
+        if tab == 'priority':
+            records = records.filter(vendor_price_tag='PRIORITY')
+        elif tab == 'focus':
+            records = records.filter(vendor_price_tag='FOCUS')
+        else:
+            tab = 'all'
     elif selected_category == 'CUSTOMER_ORDER':
         records = records.filter(
             (Q(ai_category='CUSTOMER_ORDER') & ~non_cust_q) |
@@ -85,12 +123,25 @@ def dashboard(request):
     else:
         selected_category = ''
 
+    vp_counts = {'all': 0, 'priority': 0, 'focus': 0}
+    if selected_category == 'VENDOR_PRICE':
+        vp_counts['all'] = records.count()
+        vp_counts['priority'] = records.filter(vendor_price_tag='PRIORITY').count()
+        vp_counts['focus'] = records.filter(vendor_price_tag='FOCUS').count()
+        if vp_tag in ('PRIORITY', 'FOCUS'):
+            records = records.filter(vendor_price_tag=vp_tag)
+        else:
+            vp_tag = 'ALL'
+    else:
+        vp_tag = 'ALL'
+
     counts_raw = {item['ai_category']: item['total'] for item in base_records.values('ai_category').annotate(total=Count('id'))}
     category_order = [
-        'CUSTOMER_ORDER',
-        'PAYMENT_INVOICE',
-        'DISPATCH',
         'QUOTATION_REQUEST',
+        'VENDOR_PRICE',
+        'CUSTOMER_ORDER',
+        'DISPATCH',
+        'PAYMENT_INVOICE',
         'OTHERS',
         'SUPPORT_COMPLAINT',
     ]
@@ -110,6 +161,13 @@ def dashboard(request):
         Q(final_category='CUSTOMER_ORDER')
     )
     counts['CUSTOMER_ORDER'] = cust_order_qs.count()
+
+    if is_app_engineer:
+        total_emails_count = (
+            counts.get('QUOTATION_REQUEST', 0)
+            + counts.get('VENDOR_PRICE', 0)
+            + counts.get('CUSTOMER_ORDER', 0)
+        )
 
     records = list(records[:100])
 
@@ -158,6 +216,13 @@ def dashboard(request):
         'date_filter': date_filter,
         'start_date': start_date,
         'end_date': end_date,
+        'sub_category': sub_category,
+        'vp_tag': vp_tag,
+        'vp_counts': vp_counts,
+        'tab': tab,
+        'qr_all_count': qr_all_count,
+        'qr_priority_count': qr_priority_count,
+        'qr_focus_count': qr_focus_count,
     })
 
 
@@ -284,16 +349,46 @@ def classify_email(request):
 def review_email(request, record_id):
     record = get_object_or_404(EmailRecord, pk=record_id)
     if request.method == 'POST':
+        sub_cat = (request.POST.get('quotation_sub_category') or '').strip()
+        if sub_cat not in EmailRecord.QuotationSubCategory.values:
+            sub_cat = ''
+        vp_tag_val = (request.POST.get('vendor_price_tag') or '').strip()
+        if vp_tag_val not in EmailRecord.VendorPriceTag.values:
+            vp_tag_val = ''
+
+        if getattr(request.user, 'role', '') == 'APP_ENGINEER':
+            if record.displayed_category == EmailRecord.Category.QUOTATION_REQUEST:
+                record.quotation_sub_category = sub_cat
+                record.vendor_price_tag = vp_tag_val
+                record.save(update_fields=['quotation_sub_category', 'vendor_price_tag'])
+                record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
+                messages.success(request, 'Sub category updated successfully.')
+            elif record.displayed_category == EmailRecord.Category.VENDOR_PRICE:
+                record.vendor_price_tag = vp_tag_val
+                record.save(update_fields=['vendor_price_tag'])
+                messages.success(request, 'Vendor price tag updated successfully.')
+            else:
+                messages.error(request, 'Sub category can only be updated for Quotation Request or Vendor Price emails.')
+            redirect_url = request.META.get('HTTP_REFERER') or reverse('email_classifier:dashboard')
+            return redirect(redirect_url)
+
         final_cat = request.POST.get('final_category')
+
         if final_cat in EmailRecord.Category.values:
             record.final_category = final_cat
             record.reviewed = True
-            record.save(update_fields=['final_category', 'reviewed'])
+            record.quotation_sub_category = sub_cat if final_cat == EmailRecord.Category.QUOTATION_REQUEST else ''
+            record.vendor_price_tag = vp_tag_val if final_cat in (EmailRecord.Category.VENDOR_PRICE, EmailRecord.Category.QUOTATION_REQUEST) else ''
+            record.save(update_fields=['final_category', 'reviewed', 'quotation_sub_category', 'vendor_price_tag'])
+            record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
             messages.success(request, f'Category updated to {record.get_final_category_display()}.')
         elif final_cat == '':
             record.final_category = ''
             record.reviewed = False
-            record.save(update_fields=['final_category', 'reviewed'])
+            record.quotation_sub_category = sub_cat if record.ai_category == EmailRecord.Category.QUOTATION_REQUEST else ''
+            record.vendor_price_tag = vp_tag_val if record.ai_category in (EmailRecord.Category.VENDOR_PRICE, EmailRecord.Category.QUOTATION_REQUEST) else ''
+            record.save(update_fields=['final_category', 'reviewed', 'quotation_sub_category', 'vendor_price_tag'])
+            record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
             messages.success(request, 'Category reset to AI default.')
         else:
             form = ReviewForm(request.POST, instance=record)
@@ -1885,3 +1980,26 @@ def download_email_attachment(request, record_id):
 
 
 
+
+@login_required
+def live_status(request):
+    raw_ids = request.GET.get('ids', '')
+    id_list = []
+    for part in raw_ids.split(','):
+        part = part.strip()
+        if part.isdigit():
+            id_list.append(int(part))
+            if len(id_list) >= 200:
+                break
+
+    if not id_list:
+        return JsonResponse({'records': {}})
+
+    records = EmailRecord.objects.filter(id__in=id_list)
+    data = {}
+    for rec in records:
+        data[str(rec.id)] = {
+            'displayed_category': rec.displayed_category,
+            'quotation_sub_category': rec.quotation_sub_category or '',
+        }
+    return JsonResponse({'records': data})

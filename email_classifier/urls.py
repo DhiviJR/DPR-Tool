@@ -13,4 +13,5 @@ urlpatterns = [
     path('emails/add-rfq-multiple/', views.add_rfq_from_multiple_emails, name='add_rfq_from_multiple_emails'),
     path('emails/<int:record_id>/add-po/', views.add_po_from_email, name='add_po_from_email'),
     path('emails/<int:record_id>/attachment/', views.download_email_attachment, name='download_attachment'),
+    path('emails/live-status/', views.live_status, name='live_status'),
 ]

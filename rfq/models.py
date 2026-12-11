@@ -1,4 +1,6 @@
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from datetime import datetime
 
 from customers.models import Customer
@@ -37,7 +39,69 @@ class RFQ(models.Model):
     
     # Flag to track if customer has confirmed the quotation
     customer_confirmed = models.BooleanField(default=False, help_text="Indicates if customer has confirmed the quotation")
-    
+
+    # Sub-category for Quotation Request SLA tracking
+    SUB_CAT_STANDARD = 'STANDARD'
+    SUB_CAT_NON_STANDARD = 'NON_STANDARD'
+    SUB_CAT_PROJECT_PROPOSAL = 'PROJECT_PROPOSAL'
+    QUOTATION_SUB_CATEGORY_CHOICES = [
+        (SUB_CAT_STANDARD, 'Standard'),
+        (SUB_CAT_NON_STANDARD, 'Non Standard'),
+        (SUB_CAT_PROJECT_PROPOSAL, 'Project Proposal'),
+    ]
+    QUOTATION_SUB_CATEGORY_SLA_DAYS = {
+        SUB_CAT_STANDARD: 3,
+        SUB_CAT_NON_STANDARD: 5,
+        SUB_CAT_PROJECT_PROPOSAL: 10,
+    }
+    quotation_sub_category = models.CharField(
+        max_length=30,
+        choices=QUOTATION_SUB_CATEGORY_CHOICES,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text="Sub-category for Quotation Request (Standard: 3d, Non Standard: 5d, Project Proposal: 10d)"
+    )
+
+    # Quotation approval workflow: the Application Engineer prepares the
+    # quotation, the admin approves/denies it, and only an approved quotation
+    # can be emailed by the Application Engineer.
+    APPROVAL_NONE = 'NONE'
+    APPROVAL_PENDING = 'PENDING'
+    APPROVAL_APPROVED = 'APPROVED'
+    APPROVAL_DENIED = 'DENIED'
+    APPROVAL_CHOICES = [
+        (APPROVAL_NONE, 'Not Sent For Approval'),
+        (APPROVAL_PENDING, 'Pending Admin Approval'),
+        (APPROVAL_APPROVED, 'Approved By Admin'),
+        (APPROVAL_DENIED, 'Denied By Admin'),
+    ]
+
+    quotation_approval_status = models.CharField(
+        max_length=10,
+        choices=APPROVAL_CHOICES,
+        default=APPROVAL_NONE,
+        db_index=True,
+        help_text="Admin approval state of the prepared quotation"
+    )
+    quotation_approval_requested_at = models.DateTimeField(null=True, blank=True)
+    quotation_approval_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='rfq_quotation_approval_requests'
+    )
+    quotation_approval_decided_at = models.DateTimeField(null=True, blank=True)
+    quotation_approval_decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='rfq_quotation_approval_decisions'
+    )
+    quotation_approval_remarks = models.TextField(blank=True, null=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -54,6 +118,14 @@ class RFQ(models.Model):
             next_id = last_record.id + 1 if last_record else 1
             self.rfq_no = f"RFQ-{year}-{next_id:04d}"
         super().save(*args, **kwargs)
+
+    @property
+    def is_quotation_approved(self):
+        return self.quotation_approval_status == self.APPROVAL_APPROVED
+
+    @property
+    def is_quotation_approval_pending(self):
+        return self.quotation_approval_status == self.APPROVAL_PENDING
 
     @property
     def all_attachments(self):
@@ -225,3 +297,53 @@ class RFQEmailMessage(models.Model):
 
 
 
+
+
+class RFQQuotationApprovalLog(models.Model):
+    """Stores every quotation approval request and admin decision with user details."""
+
+    rfq = models.ForeignKey(RFQ, on_delete=models.CASCADE, related_name='approval_logs')
+    rfq_no = models.CharField(max_length=100, db_index=True)
+    quotation = models.ForeignKey(
+        RFQQuotation,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='approval_logs'
+    )
+    quotation_no = models.CharField(max_length=100, blank=True, default='')
+    customer_name = models.CharField(max_length=255, blank=True, default='')
+
+    status = models.CharField(
+        max_length=10,
+        choices=RFQ.APPROVAL_CHOICES,
+        default=RFQ.APPROVAL_PENDING,
+        db_index=True
+    )
+
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='quotation_approval_requests_sent'
+    )
+    requested_by_username = models.CharField(max_length=150, blank=True, default='')
+    requested_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='quotation_approval_requests_decided'
+    )
+    decided_by_username = models.CharField(max_length=150, blank=True, default='')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    remarks = models.TextField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-requested_at', '-id']
+
+    def __str__(self):
+        return f"{self.rfq_no} ({self.quotation_no or 'No Quote'}) - {self.status} by {self.requested_by_username}"

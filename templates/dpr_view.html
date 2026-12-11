@@ -25,6 +25,57 @@
     </div>
 </div>
 
+<style>
+    .dpr-status-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 1.25rem;
+        padding-left: 0;
+        list-style: none;
+    }
+    .dpr-status-tabs .nav-link {
+        font-weight: 500;
+        border-radius: 8px;
+        padding: 0.6rem 1.2rem;
+        color: #495057;
+        background-color: #f8f9fa;
+        border: 1px solid #e9ecef;
+        transition: all 0.2s ease-in-out;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .dpr-status-tabs .nav-link.active {
+        background-color: #0d6efd;
+        color: #fff;
+        border-color: #0d6efd;
+        box-shadow: 0 4px 6px rgba(13, 110, 253, 0.15);
+    }
+    .dpr-status-tabs .nav-link:not(.active):hover {
+        background-color: #e9ecef;
+        color: #0d6efd;
+        border-color: #dee2e6;
+    }
+    .dpr-status-tabs .badge {
+        font-size: 0.8rem;
+    }
+</style>
+
+<ul class="dpr-status-tabs">
+    <li>
+        <a class="nav-link {% if not tab_filter or tab_filter == 'all' %}active{% endif %}" href="?tab=all">
+            All DPRs <span class="badge {% if not tab_filter or tab_filter == 'all' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.all }}</span>
+        </a>
+    </li>
+    <li>
+        <a class="nav-link {% if tab_filter == 'today' %}active{% endif %}" href="?tab=today">
+            Today <span class="badge {% if tab_filter == 'today' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.today }}</span>
+        </a>
+    </li>
+</ul>
+
 <div class="dpr-card dpr-table-card">
     <div class="dpr-table-toolbar">
         <div class="row g-2 align-items-center">
@@ -54,7 +105,7 @@
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table id="dprTable" class="table table-hover align-middle mb-0">
+            <table id="dprTable" class="table table-hover align-middle mb-0" style="min-width: 1220px;">
                 <thead>
                     <tr>
                         <th class="sortable" data-col="0" data-sort-type="number">S.No <i class="sort-icon bi bi-arrow-down-up"></i></th>
@@ -135,35 +186,35 @@
                         <td data-sort-value="{{ dpr.supplier_quantity_ordered }}/{{ dpr.total_quantity_ordered }}">{{ dpr.supplier_quantity_ordered }}/{{ dpr.total_quantity_ordered }}</td>
                         <td data-sort-value="{{ dpr.supplier_qty_received }}/{{ dpr.customer_qty_delivered }}">{{ dpr.supplier_qty_received }}/{{ dpr.customer_qty_delivered }}</td>
                         <td data-sort-value="{{ dpr.po_value|default:0 }}">{{ dpr.po_value|default:'-' }}</td>
-                        <td data-sort-value="action">
-                            <div class="d-flex flex-wrap gap-2 {% if dpr.filter_state == 'completed' %}justify-content-center{% endif %}">
-                                <button type="button" class="btn btn-info btn-sm btn-product-list">Product List</button>
+                        <td data-sort-value="action" class="text-nowrap" style="min-width: 232px;">
+                            <div class="d-flex flex-wrap gap-1 align-items-center {% if dpr.filter_state == 'completed' %}justify-content-center{% endif %}">
+                                <button type="button" class="btn btn-info btn-sm btn-product-list text-nowrap">Product List</button>
                                 {% if dpr.filter_state == 'completed' %}
-                                <button type="button" class="btn btn-primary btn-sm btn-attach-bunch" data-bs-toggle="modal" data-bs-target="#attachBunchModal" data-dpr-id="{{ dpr.id }}" data-dpr-no="{{ dpr.serial_number }}">Attach Bunch</button>
+                                <button type="button" class="btn btn-primary btn-sm btn-attach-bunch text-nowrap" data-bs-toggle="modal" data-bs-target="#attachBunchModal" data-dpr-id="{{ dpr.id }}" data-dpr-no="{{ dpr.serial_number }}">Attach Bunch</button>
                                 {% endif %}
                                 {% if dpr.filter_state != 'completed' %}
-                                <button type="button" class="btn btn-primary btn-sm btn-edit-dpr">Edit</button>
-                                <button type="button" class="btn btn-warning btn-sm btn-edit-supplier">Edit Supplier</button>
-                                <select class="form-select form-select-sm dpr-status-select" style="width: 120px;">
+                                <button type="button" class="btn btn-primary btn-sm btn-edit-dpr text-nowrap">Edit</button>
+                                <button type="button" class="btn btn-warning btn-sm btn-edit-supplier text-nowrap">Edit Supplier</button>
+                                <select class="form-select form-select-sm dpr-status-select" style="width: 88px;">
                                     <option value="" {% if not dpr.status %}selected{% endif %}>Select</option>
                                     <option value="hold" {% if dpr.status == 'hold' %}selected{% endif %}>Hold</option>
                                     <option value="cancel" {% if dpr.status == 'cancel' %}selected{% endif %}>Cancel</option>
                                 </select>
-                                <button type="button" class="btn btn-danger btn-sm btn-delete-dpr" data-dpr-id="{{ dpr.id }}" data-dpr-no="{{ dpr.serial_number }}">Delete</button>
+                                <button type="button" class="btn btn-danger btn-sm btn-delete-dpr text-nowrap" data-dpr-id="{{ dpr.id }}" data-dpr-no="{{ dpr.serial_number }}">Delete</button>
                                 {% endif %}
                             </div>
                         </td>
                         <td data-sort-value="download">
                             {% if dpr.has_bunch_docs %}
                             <a href="{% url 'dpr_documents_download' dpr.id %}"
-                               class="btn btn-outline-primary btn-sm"
+                               class="btn btn-outline-primary btn-sm text-nowrap"
                                download
                                title="Download all DPR documents">
                                 <i class="bi bi-download me-1"></i>Download
                             </a>
                             {% else %}
                             <button type="button"
-                                    class="btn btn-outline-secondary btn-sm"
+                                    class="btn btn-outline-secondary btn-sm text-nowrap"
                                     disabled
                                     title="No documents attached yet. Use Attach Bunch to add documents first.">
                                 <i class="bi bi-download me-1"></i>Download

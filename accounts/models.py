@@ -25,7 +25,7 @@ class CustomUser(AbstractUser):
 
     @property
     def is_admin(self):
-        return self.role == UserProfile.ROLE_ADMIN or self.is_superuser
+        return self.role in (UserProfile.ROLE_ADMIN, UserProfile.ROLE_BUSINESS_DEVELOPER) or self.is_superuser
 
     @property
     def is_sales(self):
@@ -42,6 +42,8 @@ class CustomUser(AbstractUser):
     def has_role(self, *allowed_roles):
         if self.is_superuser:
             return True
+        if self.role == UserProfile.ROLE_BUSINESS_DEVELOPER and UserProfile.ROLE_ADMIN in allowed_roles:
+            return True
         return self.role in allowed_roles
 
 
@@ -50,12 +52,16 @@ class UserProfile(models.Model):
     ROLE_SALES = 'SALES'
     ROLE_PURCHASE = 'PURCHASE'
     ROLE_ACCOUNTS = 'ACCOUNTS'
+    ROLE_APP_ENGINEER = 'APP_ENGINEER'
+    ROLE_BUSINESS_DEVELOPER = 'BUSINESS_DEVELOPER'
 
     ROLE_CHOICES = [
         (ROLE_ADMIN, 'ADMIN'),
         (ROLE_SALES, 'SALES'),
         (ROLE_PURCHASE, 'PURCHASE'),
         (ROLE_ACCOUNTS, 'ACCOUNTS'),
+        (ROLE_APP_ENGINEER, 'Application Engineer'),
+        (ROLE_BUSINESS_DEVELOPER, 'Business Developer'),
     ]
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
