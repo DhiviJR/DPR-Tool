@@ -2415,7 +2415,13 @@ function renderDefaultTerms(rfq, currentCustomTerms) {
 
     const validTerms = (currentCustomTerms || []).map(t => String(t).trim()).filter(Boolean);
     const rfqTerms = (rfq && rfq.latest_quotation_terms) ? rfq.latest_quotation_terms : null;
-    const termsToRender = validTerms.length > 0 ? validTerms : (rfqTerms && rfqTerms.length > 0 ? rfqTerms : getDefaultTerms(rfq));
+    let termsToRender = validTerms.length > 0 ? validTerms : (rfqTerms && rfqTerms.length > 0 ? rfqTerms : getDefaultTerms(rfq));
+
+    const extraPoint14 = 'Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.';
+    termsToRender = termsToRender.map(t => String(t).replace(/mesinstruments@gmail\.com/gi, 'info@mesinstruments.co.in'));
+    if (!termsToRender.some(t => t.includes('Any changes to product specifications or descriptions require a revised quotation from MES'))) {
+        termsToRender.push(extraPoint14);
+    }
 
     termsToRender.forEach(termText => addTermRow(termText));
 }
