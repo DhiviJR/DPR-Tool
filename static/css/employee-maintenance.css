@@ -1,0 +1,226 @@
+/* Scoped to the HR pages so the rest of the DPR application keeps its existing look. */
+body.employee-app {
+    --hr-ink: #172b4d;
+    --hr-muted: #64748b;
+    --hr-border: #e5eaf1;
+    --hr-surface: #fff;
+    --hr-canvas: #f5f7fb;
+    background: var(--hr-canvas);
+}
+
+body.employee-app .dpr-main {
+    max-width: 1560px;
+    margin-inline: auto;
+    padding-top: 1.75rem;
+}
+
+body.employee-app h1,
+body.employee-app h2,
+body.employee-app h3 {
+    color: var(--hr-ink);
+    letter-spacing: -.025em;
+}
+
+body.employee-app .text-muted {
+    color: var(--hr-muted) !important;
+}
+
+body.employee-app .card {
+    border: 1px solid var(--hr-border);
+    border-radius: 14px;
+    background: var(--hr-surface);
+    box-shadow: 0 3px 14px rgba(26, 43, 77, .045) !important;
+    overflow: hidden;
+}
+
+body.employee-app .card-header {
+    padding: .95rem 1.15rem;
+    border-bottom: 1px solid var(--hr-border);
+    color: var(--hr-ink);
+}
+
+body.employee-app .card-body {
+    padding: 1.15rem;
+}
+
+body.employee-app .btn {
+    border-radius: 8px;
+    font-weight: 600;
+}
+
+body.employee-app .btn-primary {
+    background: #2457c5;
+    border-color: #2457c5;
+}
+
+body.employee-app .btn-primary:hover {
+    background: #1d47a3;
+    border-color: #1d47a3;
+}
+
+body.employee-app .form-control,
+body.employee-app .form-select {
+    min-height: 42px;
+    border-color: #d5deea;
+    border-radius: 8px;
+}
+
+body.employee-app .form-control:focus,
+body.employee-app .form-select:focus {
+    border-color: #7da1e8;
+    box-shadow: 0 0 0 .2rem rgba(36, 87, 197, .12);
+}
+
+body.employee-app .form-label {
+    margin-bottom: .4rem;
+    color: #34445c;
+    font-size: .88rem;
+    font-weight: 600;
+}
+
+body.employee-app .table {
+    --bs-table-hover-bg: #f6f8fc;
+    color: #24344d;
+}
+
+body.employee-app .table > :not(caption) > * > * {
+    padding: .8rem 1rem;
+    border-bottom-color: #edf0f5;
+}
+
+body.employee-app .table thead th {
+    color: #65748a;
+    font-size: .75rem;
+    font-weight: 700;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+body.employee-app .badge {
+    font-weight: 600;
+}
+
+body.employee-app .alert {
+    border-radius: 10px;
+}
+
+body.employee-app .employee-page-eyebrow {
+    margin-bottom: .35rem;
+    color: #64748b;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .11em;
+}
+
+body.employee-app .employee-stat-label {
+    margin-bottom: .5rem;
+    color: #64748b;
+    font-size: .76rem;
+    font-weight: 700;
+    letter-spacing: .035em;
+}
+
+body.employee-app .employee-stat-value {
+    color: var(--hr-ink);
+    font-size: 2rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+body.employee-app .employee-info-label {
+    margin-bottom: .2rem;
+    color: #718096;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .04em;
+}
+
+body.employee-app .employee-back-link {
+    display: inline-flex;
+    align-items: center;
+    color: #52647c;
+    font-size: .9rem;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+body.employee-app .employee-back-link:hover {
+    color: #2457c5;
+}
+
+body.employee-app .employee-form-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .9rem;
+}
+
+body.employee-app .employee-form-title-row .employee-back-link {
+    white-space: nowrap;
+}
+
+body.employee-app .employee-form-icon {
+    display: flex;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #dce6f7;
+    border-radius: 13px;
+    background: #eaf1ff;
+    color: #2457c5;
+    font-size: 1.25rem;
+}
+
+body.employee-app .leave-calendar {
+    border-color: var(--hr-border);
+    background: #fbfcfe;
+}
+
+body.employee-app .leave-calendar-day {
+    min-height: 2.65rem;
+    border-radius: 8px;
+    background: #f2f5fa;
+}
+
+body.employee-app .leave-calendar-day:hover:not(:disabled) {
+    border-color: #2457c5;
+    background: #edf3ff;
+}
+
+body.employee-app .leave-calendar-day.approved {
+    border-color: #b6e3c4;
+    background: #e2f5e8;
+}
+
+body.employee-app .leave-calendar-day.pending {
+    border-color: #f1d58b;
+    background: #fff5d8;
+}
+
+body.employee-app .leave-calendar-day.rejected {
+    border-color: #d9e0e9;
+    background: #edf0f4;
+}
+
+body.employee-app .leave-calendar-day.selected {
+    border-color: #2457c5;
+    background: #2457c5;
+    color: #fff;
+}
+
+@media (max-width: 767.98px) {
+    body.employee-app .dpr-main {
+        padding: 1rem .75rem 2rem;
+    }
+
+    body.employee-app .card-body {
+        padding: 1rem;
+    }
+
+    body.employee-app .table > :not(caption) > * > * {
+        padding: .7rem .75rem;
+    }
+}

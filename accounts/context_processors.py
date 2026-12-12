@@ -9,6 +9,7 @@ def rbac_context(request):
             'is_sales': False,
             'is_purchase': False,
             'is_accounts': False,
+            'is_employee': False,
             'can_view_rfq': False,
             'can_view_customer_order': False,
             'can_view_dpr': False,
@@ -17,6 +18,7 @@ def rbac_context(request):
             'can_view_accounts': False,
             'can_view_masters': False,
             'can_view_customer_details': False,
+            'can_view_employee_maintenance': False,
         }
 
     role = getattr(request.user, 'role', 'ADMIN')
@@ -24,6 +26,7 @@ def rbac_context(request):
     is_sales = (role == 'SALES')
     is_purchase = (role == 'PURCHASE')
     is_accounts = (role == 'ACCOUNTS')
+    is_employee = (role == 'EMPLOYEE')
 
     return {
         'user_role': role,
@@ -31,6 +34,7 @@ def rbac_context(request):
         'is_sales': is_sales,
         'is_purchase': is_purchase,
         'is_accounts': is_accounts,
+        'is_employee': is_employee,
         'can_view_rfq': is_admin or is_sales,
         'can_view_customer_order': is_admin or is_purchase,
         'can_view_dpr': is_admin or is_purchase,
@@ -39,4 +43,5 @@ def rbac_context(request):
         'can_view_accounts': is_admin or is_accounts,
         'can_view_masters': is_admin,
         'can_view_customer_details': is_admin or is_sales,
+        'can_view_employee_maintenance': is_admin,
     }

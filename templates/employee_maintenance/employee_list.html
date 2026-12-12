@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}Employee Maintenance | DPR System{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div><h1 class="h3 mb-1">Employee Maintenance</h1></div>
+    <div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'attendance_list' %}"><i class="bi bi-clock-history me-1"></i>Attendance</a><a class="btn btn-primary" href="{% url 'employee_create' %}"><i class="bi bi-person-plus me-1"></i>Add employee</a></div>
+</div>
+{% if messages %}{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show">{{ message }}<button class="btn-close" data-bs-dismiss="alert"></button></div>{% endfor %}{% endif %}
+<div class="row g-3 mb-4">
+    <div class="col-md-4"><div class="card h-100"><div class="card-body"><div class="employee-stat-label">ACTIVE EMPLOYEES</div><div class="employee-stat-value">{{ active_count }}</div></div></div></div>
+    <div class="col-md-4"><a href="{% url 'leave_requests' %}" class="text-decoration-none text-reset"><div class="card h-100 border-warning-subtle shadow-sm"><div class="card-body"><div class="d-flex justify-content-between align-items-center"><div><div class="employee-stat-label">LEAVE TO REVIEW</div><div class="employee-stat-value">{{ pending_count }}</div></div><span class="btn btn-sm btn-outline-warning">Review <i class="bi bi-arrow-right"></i></span></div></div></div></a></div>
+    <div class="col-md-4"><div class="card h-100"><div class="card-body"><div class="employee-stat-label">APPROVED LEAVE DAYS THIS YEAR</div><div class="employee-stat-value">{{ approved_days }}</div></div></div></div>
+</div>
+<div class="card shadow-sm"><div class="card-body">
+    <form method="get" class="row g-2 mb-3">
+        <div class="col-md-6"><label class="form-label" for="employeeSearch">Search employees</label><input id="employeeSearch" class="form-control" type="search" name="q" value="{{ query }}" placeholder="Name, ID, department"></div>
+        <div class="col-md-3"><label class="form-label" for="employeeStatus">Status</label><select id="employeeStatus" class="form-select" name="status"><option value="active" {% if status == 'active' %}selected{% endif %}>Active</option><option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Inactive</option><option value="all" {% if status == 'all' %}selected{% endif %}>All employees</option></select></div>
+        <div class="col-md-3 d-flex align-items-end gap-2"><button class="btn btn-primary">Search</button><a class="btn btn-outline-secondary" href="{% url 'employee_list' %}">Reset</a></div>
+    </form>
+    <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Employee</th><th>Department / role</th><th>Joined</th><th>Service</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for employee in employees %}<tr>
+        <td><a class="fw-semibold text-decoration-none" href="{% url 'employee_detail' employee.pk %}">{{ employee.full_name }}</a><div class="small text-muted">{{ employee.employee_code }}{% if employee.email %} · {{ employee.email }}{% endif %}</div></td>
+        <td>{{ employee.department|default:'—' }}<div class="small text-muted">{{ employee.designation|default:'—' }}</div></td><td>{{ employee.date_joined|date:'d M Y' }}</td><td>{{ employee.service_length }}</td>
+        <td>{% if employee.is_active %}<span class="badge text-bg-success">Active</span>{% else %}<span class="badge text-bg-secondary">Inactive</span>{% endif %}</td>
+        <td><a class="btn btn-sm btn-outline-secondary" href="{% url 'employee_detail' employee.pk %}">Open</a></td>
+    </tr>{% empty %}<tr><td colspan="6" class="text-center text-muted py-5">No employee records match this view.</td></tr>{% endfor %}
+    </tbody></table></div>
+    <div class="small text-muted mt-3">Leave days count weekdays (Monday–Friday); public holidays are not deducted.</div>
+</div></div>
+{% endblock %}

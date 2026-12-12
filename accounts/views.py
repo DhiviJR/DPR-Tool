@@ -1,7 +1,7 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
-from .models import CustomUser
+from .models import CustomUser, UserProfile
 from django.contrib.auth.decorators import login_required
 from .decorators import role_required
 from django.views.decorators.csrf import csrf_exempt
@@ -1414,27 +1414,49 @@ def _get_dpr_row_class(filter_state):
 
 @csrf_exempt
 def user_login(request):
-    if request.method == 'GET' and request.user.is_authenticated:
-        logout(request)
-
     error = None
     username = ''
+    employee_id = ''
+    login_type = request.GET.get('login_type') or request.POST.get('login_type') or ''
 
     if request.method == 'POST':
-        username = request.POST.get('username')
+        username = (request.POST.get('username') or '').strip()
         password = request.POST.get('password')
-
-        user = authenticate(username=username, password=password)
+        if login_type == 'employee':
+            from employee_maintenance.models import Employee
+            employee_id = (request.POST.get('employee_id') or '').strip()
+            employee = Employee.objects.select_related('user').filter(
+                employee_code__iexact=employee_id,
+                is_active=True,
+                user__is_active=True,
+                user__profile__role=UserProfile.ROLE_EMPLOYEE,
+            ).first()
+            username = employee.user.username if employee else ''
+            user = authenticate(username=username, password=password) if username else None
+        else:
+            user = authenticate(username=username, password=password)
+            if user and login_type == 'admin' and not user.is_admin:
+                user = None
+            elif user and user.is_employee:
+                user = None
+                error = 'Employee accounts must use the Employee login with an employee ID.'
 
         if user is not None:
             login(request, user)
+            if user.is_employee:
+                return redirect('employee_self_service')
+            if login_type == 'admin':
+                return redirect('employee_list')
             return redirect('dashboard')
         else:
-            error = 'Invalid username or password.'
+            if not error:
+                error = 'Invalid employee ID or password.' if login_type == 'employee' else 'Invalid username or password, or this account does not have admin access.'
 
     return render(request, 'login.html', {
         'error': error,
         'username': username,
+        'employee_id': employee_id,
+        'login_type': login_type,
     })
 
 
@@ -1448,23 +1470,44 @@ def user_logout(request):
 
 @role_required('ADMIN')
 def register(request):
+    error = None
+    selected_role = UserProfile.ROLE_EMPLOYEE
     if request.method == 'POST':
-        username = request.POST.get('username')
-        password = request.POST.get('password')
-        user_type = request.POST.get('user_type')
+        username = (request.POST.get('username') or '').strip()
+        password = request.POST.get('password') or ''
+        selected_role = request.POST.get('role') or ''
+        if selected_role not in dict(UserProfile.ROLE_CHOICES):
+            error = 'Choose a valid account role.'
+        elif not username or not password:
+            error = 'Username and password are required.'
+        elif CustomUser.objects.filter(username=username).exists():
+            error = 'That username is already in use.'
+        else:
+            from django.contrib.auth.password_validation import validate_password
+            try:
+                validate_password(password, user=CustomUser(username=username))
+            except ValidationError as exc:
+                error = ' '.join(exc.messages)
+            if not error:
+                user = CustomUser.objects.create_user(
+                    username=username,
+                    password=password,
+                    user_type='admin' if selected_role == UserProfile.ROLE_ADMIN else 'user',
+                )
+                user.profile.role = selected_role
+                user.profile.save(update_fields=['role'])
+                return redirect('login')
 
-        CustomUser.objects.create_user(
-            username=username,
-            password=password,
-            user_type=user_type
-        )
-
-        return redirect('login')
-
-    return render(request, 'register.html')
+    return render(request, 'register.html', {
+        'error': error,
+        'role_choices': UserProfile.ROLE_CHOICES,
+        'selected_role': selected_role,
+    })
 
 @login_required
 def dashboard(request):
+    if request.user.is_employee:
+        return redirect('employee_self_service')
     today = timezone.localdate()
     within_7_days = today + timedelta(days=5)
 

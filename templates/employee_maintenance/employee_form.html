@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} | DPR System{% endblock %}
+{% block content %}
+<div class="employee-form-heading mb-4">
+    <div class="employee-form-title-row mt-3">
+        <div class="employee-form-icon"><i class="bi bi-person-vcard"></i></div>
+        <div><h1 class="h3 mb-1">{{ title }}</h1><p class="text-muted mb-0">{% if title == 'Add employee' %}Create an employee profile and login.{% else %}Update employee details and login access.{% endif %}</p></div>
+        <a href="{% if employee %}{% url 'employee_detail' employee.pk %}{% else %}{% url 'employee_list' %}{% endif %}" class="employee-back-link ms-auto"><i class="bi bi-arrow-left me-2"></i>{% if employee %}Back to profile{% else %}Back to employees{% endif %}</a>
+    </div>
+</div>
+<div class="row justify-content-center"><div class="col-12 col-xl-10"><div class="card shadow-sm"><div class="card-body p-4"><form method="post" novalidate>{% csrf_token %}
+    {% if employee %}<div class="alert alert-info small">The employee ID is stored internally and cannot be changed. You can link an existing Employee login account below.</div>{% endif %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="row g-3">
+    {% for field in form %}{% if field.name == 'department' %}<div class="col-12"><h2 class="h6 mt-2 mb-0">Work details</h2></div>{% endif %}{% if field.name == 'password' %}<div class="col-12"><hr class="my-1"><h2 class="h6 mb-0">Employee login</h2></div>{% endif %}<div class="col-md-{% if field.name == 'notes' %}12{% elif field.name == 'is_active' %}12{% else %}6{% endif %}">
+        {% if field.name == 'is_active' %}<div class="form-check mt-3">{{ field }}<label class="form-check-label" for="{{ field.id_for_label }}">Active employee</label></div>
+        {% else %}<label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>{{ field }}{% endif %}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+    </div>{% endfor %}
+    </div><div class="d-flex gap-2 mt-4"><button class="btn btn-primary">Save employee</button><a class="btn btn-outline-secondary" href="{% if employee %}{% url 'employee_detail' employee.pk %}{% else %}{% url 'employee_list' %}{% endif %}">Cancel</a></div>
+</form></div></div></div></div>
+{% endblock %}

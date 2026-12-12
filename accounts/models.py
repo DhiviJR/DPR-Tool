@@ -39,6 +39,10 @@ class CustomUser(AbstractUser):
     def is_accounts(self):
         return self.role == UserProfile.ROLE_ACCOUNTS
 
+    @property
+    def is_employee(self):
+        return self.role == UserProfile.ROLE_EMPLOYEE
+
     def has_role(self, *allowed_roles):
         if self.is_superuser:
             return True
@@ -50,12 +54,14 @@ class UserProfile(models.Model):
     ROLE_SALES = 'SALES'
     ROLE_PURCHASE = 'PURCHASE'
     ROLE_ACCOUNTS = 'ACCOUNTS'
+    ROLE_EMPLOYEE = 'EMPLOYEE'
 
     ROLE_CHOICES = [
         (ROLE_ADMIN, 'ADMIN'),
         (ROLE_SALES, 'SALES'),
         (ROLE_PURCHASE, 'PURCHASE'),
         (ROLE_ACCOUNTS, 'ACCOUNTS'),
+        (ROLE_EMPLOYEE, 'EMPLOYEE'),
     ]
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='profile')
