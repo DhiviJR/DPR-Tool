@@ -2,69 +2,357 @@
 
 {% block title %}Supplier Details | DPR System{% endblock %}
 
+{% block extra_head %}
+<style>
+.user-multi-select-container {
+    position: relative;
+}
+.user-multi-select-trigger {
+    background-color: #ffffff;
+    cursor: pointer;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    min-height: 31px;
+    user-select: none;
+    transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+.user-multi-select-trigger:focus,
+.user-multi-select-trigger.active {
+    border-color: #86b7fe;
+    box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.2);
+    outline: 0;
+}
+.user-multi-select-trigger.is-invalid {
+    border-color: #dc3545;
+    box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.2);
+}
+.user-multi-select-label {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.82rem;
+    color: #212529;
+}
+.user-multi-select-dropdown {
+    position: fixed;
+    z-index: 999999 !important;
+    background: #ffffff;
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    display: none;
+    padding: 0;
+    overflow: hidden;
+    min-width: 250px;
+    max-width: 360px;
+}
+.user-multi-select-dropdown.active-show {
+    display: block !important;
+}
+.user-multi-search-box {
+    padding: 6px 8px;
+    border-bottom: 1px solid #dee2e6;
+    background-color: #f8fafc;
+}
+.user-multi-options {
+    max-height: 220px;
+    overflow-y: auto;
+}
+.user-multi-option {
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: 0.82rem;
+    color: #212529;
+    cursor: pointer;
+    user-select: none;
+    gap: 8px;
+    transition: background-color 0.15s ease;
+}
+.user-multi-option:hover,
+.user-multi-option.highlighted {
+    background-color: #f1f5f9;
+}
+.user-multi-option.selected {
+    background-color: #e7f1ff;
+    color: #0d6efd;
+}
+.user-multi-option input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+    pointer-events: none;
+}
+.user-multi-add-btn {
+    border-top: 1px solid #dee2e6;
+    color: #0d6efd;
+    font-weight: 600;
+    background-color: #f8fafc;
+    padding: 7px 12px;
+    cursor: pointer;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+}
+.user-multi-add-btn:hover {
+    background-color: #e7f1ff;
+    color: #0a58ca;
+}
+.user-badge-link {
+    font-size: 0.8rem;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background-color: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #0d6efd;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.15s ease;
+}
+.user-badge-link:hover {
+    background-color: #e0edff;
+    border-color: #93c5fd;
+    color: #0a58ca;
+}
+</style>
+{% endblock %}
+
 {% block content %}
+<style>
+.user-multi-select-container {
+    position: relative;
+}
+.user-multi-select-trigger {
+    background-color: #ffffff;
+    cursor: pointer;
+    border: 1px solid #ced4da;
+    border-radius: 4px;
+    min-height: 31px;
+    user-select: none;
+    transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+.user-multi-select-trigger:focus,
+.user-multi-select-trigger.active {
+    border-color: #86b7fe;
+    box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.2);
+    outline: 0;
+}
+.user-multi-select-trigger.is-invalid {
+    border-color: #dc3545;
+    box-shadow: 0 0 0 0.2rem rgba(220, 53, 69, 0.2);
+}
+.user-multi-select-label {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.82rem;
+    color: #212529;
+}
+.user-multi-select-dropdown {
+    position: fixed;
+    z-index: 999999 !important;
+    background: #ffffff;
+    border: 1px solid #ced4da;
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    display: none;
+    padding: 0;
+    overflow: hidden;
+    min-width: 250px;
+    max-width: 360px;
+}
+.user-multi-select-dropdown.active-show {
+    display: block !important;
+}
+.user-multi-search-box {
+    padding: 6px 8px;
+    border-bottom: 1px solid #dee2e6;
+    background-color: #f8fafc;
+}
+.user-multi-options {
+    max-height: 220px;
+    overflow-y: auto;
+}
+.user-multi-option {
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: 0.82rem;
+    color: #212529;
+    cursor: pointer;
+    user-select: none;
+    gap: 8px;
+    transition: background-color 0.15s ease;
+}
+.user-multi-option:hover,
+.user-multi-option.highlighted {
+    background-color: #f1f5f9;
+}
+.user-multi-option.selected {
+    background-color: #e7f1ff;
+    color: #0d6efd;
+}
+.user-multi-option input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+    pointer-events: none;
+}
+.user-multi-add-btn {
+    border-top: 1px solid #dee2e6;
+    color: #0d6efd;
+    font-weight: 600;
+    background-color: #f8fafc;
+    padding: 7px 12px;
+    cursor: pointer;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+}
+.user-multi-add-btn:hover {
+    background-color: #e7f1ff;
+    color: #0a58ca;
+}
+.user-badge-link {
+    font-size: 0.8rem;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background-color: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #0d6efd;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.15s ease;
+}
+.user-badge-link:hover {
+    background-color: #e0edff;
+    border-color: #93c5fd;
+    color: #0a58ca;
+}
+</style>
+
 <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
     <div>
         <h1 class="dpr-page-title mb-1">Supplier Details</h1>
         <p class="dpr-page-subtitle mb-0">Maintain supplier master data used in supplier orders</p>
     </div>
-    <a href="javascript:history.back()" class="btn btn-outline-secondary dpr-back-btn btn-sm">
-        <i class="bi bi-arrow-left me-1"></i>Back
-    </a>
+    <div class="d-flex align-items-center gap-2">
+        <div class="dropdown">
+            <button class="btn btn-outline-primary btn-sm dropdown-toggle d-flex align-items-center shadow-sm" type="button" id="exportSupplierDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                <i class="bi bi-download me-1"></i> Export
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end shadow-sm" aria-labelledby="exportSupplierDropdown">
+                <li>
+                    <a class="dropdown-item py-2" href="{% url 'export_supplier_master' %}?format=csv" id="exportSupplierCsvBtn">
+                        <i class="bi bi-file-earmark-spreadsheet text-success me-2"></i>Export as CSV / Excel
+                    </a>
+                </li>
+                <li>
+                    <a class="dropdown-item py-2" href="{% url 'export_supplier_master' %}?format=pdf" id="exportSupplierPdfBtn">
+                        <i class="bi bi-file-earmark-pdf text-danger me-2"></i>Export as PDF
+                    </a>
+                </li>
+            </ul>
+        </div>
+        <a href="javascript:history.back()" class="btn btn-outline-secondary dpr-back-btn btn-sm">
+            <i class="bi bi-arrow-left me-1"></i>Back
+        </a>
+    </div>
 </div>
 
 {% if messages %}
     {% for message in messages %}
-    <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show d-flex align-items-center justify-content-between py-2 px-3 shadow-sm mb-3" role="alert">
+        <div class="d-flex align-items-center">
+            {% if message.tags == 'success' %}
+            <i class="bi bi-check-circle-fill text-success me-2 fs-6"></i>
+            {% elif message.tags == 'error' or message.tags == 'danger' %}
+            <i class="bi bi-exclamation-triangle-fill text-danger me-2 fs-6"></i>
+            {% else %}
+            <i class="bi bi-info-circle-fill text-info me-2 fs-6"></i>
+            {% endif %}
+            <span>{{ message }}</span>
+        </div>
+        <button type="button" class="btn-close ms-2 position-static" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
     {% endfor %}
 {% endif %}
 
 <div class="dpr-card mb-4">
     <div class="card-body">
-        <form method="post" class="row g-3 align-items-end">
+        <form method="post" id="addSupplierForm" class="row g-2 align-items-end flex-nowrap overflow-x-auto pb-1">
             {% csrf_token %}
             <input type="hidden" name="action" value="add">
-            <div class="col-lg">
-                <label class="form-label">Supplier Name *</label>
-                <input type="text" name="supplier_name" class="form-control" required>
+            <div class="col" style="min-width: 150px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Supplier Name *</label>
+                <textarea name="supplier_name" rows="1" class="form-control form-control-sm js-auto-expand" placeholder="Supplier Company Name" style="height: 31px; min-height: 31px; resize: vertical; overflow-y: hidden;" required></textarea>
             </div>
-            <div class="col-lg">
-                <label class="form-label">Email</label>
-                <input type="text" name="email" class="form-control" placeholder="e.g. supp1@example.com, supp2@example.com">
-                <div class="form-text text-muted" style="font-size: 0.72rem;">(Separate multiple emails with commas)</div>
+            <div class="col" style="min-width: 170px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Email</label>
+                <textarea name="email" rows="1" class="form-control form-control-sm js-auto-expand" placeholder="supp1@example.com" title="Separate multiple emails with commas" style="height: 31px; min-height: 31px; resize: vertical; overflow-y: hidden;"></textarea>
             </div>
-            <div class="col-lg">
-                <label class="form-label">Phone Number</label>
-                <input type="tel" name="phone_number" class="form-control js-phone-input" maxlength="10" inputmode="numeric">
+            <div class="col" style="min-width: 120px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Phone Number</label>
+                <input type="tel" name="phone_number" class="form-control form-control-sm js-phone-input" maxlength="10" inputmode="numeric">
             </div>
-            <div class="col-lg">
-                <label class="form-label">GSTIN</label>
-                <input type="text" name="gstin" class="form-control js-gstin-input text-uppercase" maxlength="15">
+            <div class="col user-multi-select-container" style="min-width: 190px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">User Details *</label>
+                <div class="user-multi-select-trigger form-control form-control-sm d-flex align-items-center justify-content-between p-1 px-2" tabindex="0" role="button" aria-haspopup="listbox" title="Click to select multiple users">
+                    <span class="user-multi-select-label text-truncate text-muted" style="max-width: 150px;">Select user(s)...</span>
+                    <i class="bi bi-chevron-down ms-1 text-secondary" style="font-size: 0.75rem;"></i>
+                </div>
+                <input type="hidden" name="user_detail_ids" class="user-multi-hidden-ids" value="{% for uid in prefill_user_ids %}{{ uid }}{% if not forloop.last %},{% endif %}{% endfor %}">
+                <div class="user-multi-select-dropdown">
+                    <div class="user-multi-search-box">
+                        <input type="text" class="form-control form-control-sm user-multi-filter" placeholder="Search user..." autocomplete="off">
+                    </div>
+                    <div class="user-multi-options">
+                        {% for u in user_details_list %}
+                        <div class="user-multi-option" data-id="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-display="{{ u.user_name }}{% if u.user_designation %} ({{ u.user_designation }}){% endif %}">
+                            <input type="checkbox" class="form-check-input user-multi-checkbox" data-id="{{ u.id }}">
+                            <span class="fw-semibold">{{ u.user_name }}</span>
+                            {% if u.user_designation %}<span class="text-muted small ms-auto">({{ u.user_designation }})</span>{% endif %}
+                        </div>
+                        {% endfor %}
+                        <div class="user-multi-no-results text-muted small px-3 py-2 d-none">No user found</div>
+                    </div>
+                    <div class="user-multi-add-btn">
+                        <i class="bi bi-plus-circle me-1"></i>+ Add New User
+                    </div>
+                </div>
             </div>
-            <div class="col-lg">
-                <label class="form-label">State Code</label>
-                <input type="text" name="state_code" class="form-control text-uppercase" maxlength="10">
+            <div class="col" style="min-width: 130px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">GSTIN</label>
+                <input type="text" name="gstin" class="form-control form-control-sm js-gstin-input text-uppercase" maxlength="15">
             </div>
-            <div class="col-lg">
-                <label class="form-label">SEZ</label>
-                <select name="is_sez" class="form-select">
+            <div class="col" style="min-width: 90px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">State Code</label>
+                <input type="text" name="state_code" class="form-control form-control-sm text-uppercase" maxlength="10">
+            </div>
+            <div class="col" style="min-width: 80px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">SEZ</label>
+                <select name="is_sez" class="form-select form-select-sm">
                     <option value="No" selected>No</option>
                     <option value="Yes">Yes</option>
                 </select>
             </div>
-            <div class="col-lg">
-                <label class="form-label">Payment Terms</label>
-                <div class="input-group">
-                    <input type="number" name="payment_terms" class="form-control" min="0">
-                    <span class="input-group-text">Weeks</span>
+            <div class="col" style="min-width: 120px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Payment Terms</label>
+                <div class="input-group input-group-sm">
+                    <input type="number" name="payment_terms" class="form-control form-control-sm" min="0">
+                    <span class="input-group-text">Days</span>
                 </div>
             </div>
-            <div class="col-lg">
-                <label class="form-label">Address</label>
-                <input type="text" name="address" class="form-control">
+            <div class="col" style="min-width: 220px; flex-grow: 1.5;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Address</label>
+                <textarea name="address" rows="1" class="form-control form-control-sm js-auto-expand-address" placeholder="Enter complete address..." style="min-height: 31px; resize: vertical; overflow-y: hidden;"></textarea>
             </div>
-            <div class="col-lg-2">
-                <button type="submit" class="btn btn-success w-100">
+            <div class="col-auto">
+                <button type="submit" class="btn btn-success btn-sm text-nowrap px-3">
                     <i class="bi bi-plus-lg me-1"></i>Add Supplier
                 </button>
             </div>
@@ -79,7 +367,7 @@
                 <form method="get" action="{% url 'supplier_details' %}" id="supplierSearchForm" class="m-0">
                     <div class="input-group">
                         <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
-                        <input type="search" name="search" id="supplierSearchInput" class="form-control" placeholder="Search by supplier name..." value="{{ search_query|default:'' }}" autocomplete="off">
+                        <input type="search" name="search" id="supplierSearchInput" class="form-control" placeholder="Search by supplier name, email, phone, user..." value="{{ search_query|default:'' }}" autocomplete="off">
                     </div>
                 </form>
             </div>
@@ -90,38 +378,89 @@
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead>
-                    <tr>
-                        <th>S.No</th>
-                        <th>Supplier Name</th>
-                        <th>Email</th>
-                        <th>Phone Number</th>
-                        <th>GSTIN</th>
-                        <th>State Code</th>
-                        <th>SEZ</th>
-                        <th>Payment Terms</th>
-                        <th>Address</th>
-                        <th>Created At</th>
-                        <th>Action</th>
+            <table class="table table-hover align-middle mb-0" style="font-size: 0.82rem;">
+                <thead class="table-light">
+                    <tr class="text-nowrap align-middle">
+                        <th style="width: 45px; min-width: 45px;" class="text-center">S.No</th>
+                        <th style="min-width: 160px;">Supplier Company Name</th>
+                        <th style="min-width: 190px;">Email</th>
+                        <th style="min-width: 115px;">Phone Number</th>
+                        <th style="min-width: 160px;">User Details</th>
+                        <th style="min-width: 130px;">GSTIN</th>
+                        <th style="min-width: 85px;">State Code</th>
+                        <th style="min-width: 75px;">SEZ</th>
+                        <th style="min-width: 110px;">Payment Terms</th>
+                        <th style="min-width: 220px;">Address</th>
+                        <th style="min-width: 125px;">Created At</th>
+                        <th style="min-width: 145px;" class="text-center">Action</th>
                     </tr>
                 </thead>
                 <tbody>
                     {% for supplier in suppliers %}
                     <tr>
-                        <td>{{ forloop.counter }}</td>
+                        <td class="text-center fw-semibold text-muted">{{ forloop.counter }}</td>
                         <td>
                             <form method="post" class="dpr-inline-row-form" id="form-{{ supplier.id }}">
                                 {% csrf_token %}
                                 <input type="hidden" name="supplier_id" value="{{ supplier.id }}">
                             </form>
-                            <input type="text" name="supplier_name" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field" value="{{ supplier.supplier_name }}" required disabled>
+                            <textarea name="supplier_name" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field js-auto-expand" rows="1" style="height: 31px; min-height: 31px; resize: vertical; overflow-y: hidden; background-color: transparent;" required disabled>{{ supplier.supplier_name }}</textarea>
                         </td>
                         <td>
-                            <input type="text" name="email" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field" value="{{ supplier.email|default:'' }}" disabled>
+                            <textarea name="email" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field js-auto-expand" rows="1" style="height: 31px; min-height: 31px; resize: vertical; overflow-y: hidden; background-color: transparent;" disabled>{{ supplier.email|default:'' }}</textarea>
                         </td>
                         <td>
                             <input type="tel" name="phone_number" form="form-{{ supplier.id }}" class="form-control form-control-sm js-phone-input master-edit-field" value="{{ supplier.phone_number|default:'' }}" maxlength="10" inputmode="numeric" disabled>
+                        </td>
+                        <td>
+                            <div class="user-display-wrapper d-flex flex-wrap gap-1 align-items-center">
+                                {% for u in supplier.users_list %}
+                                <a href="javascript:void(0)" class="js-show-user-modal user-badge-link"
+                                   data-user-name="{{ u.user_name }}"
+                                   data-user-number="{{ u.user_number|default:'-' }}"
+                                   data-user-email="{{ u.user_mail_id|default:'-' }}"
+                                   data-user-designation="{{ u.user_designation|default:'-' }}"
+                                   data-user-search-url="{% url 'user_details' %}?search={{ u.user_name|urlencode }}"
+                                   title="Click to view details for {{ u.user_name }}">
+                                    <span>{{ u.user_name }}</span>
+                                    <i class="bi bi-info-circle text-primary" style="font-size: 0.75rem;"></i>
+                                </a>
+                                {% empty %}
+                                    {% if supplier.contact_person %}
+                                    <span class="fw-semibold text-dark">{{ supplier.contact_person }}</span>
+                                    {% else %}
+                                    <span class="text-muted">-</span>
+                                    {% endif %}
+                                {% endfor %}
+                            </div>
+
+                            <div class="user-multi-select-container master-edit-field d-none" style="min-width: 150px;">
+                                <div class="user-multi-select-trigger form-control form-control-sm d-flex align-items-center justify-content-between p-1 px-2" tabindex="0" role="button" aria-haspopup="listbox" title="Click to select multiple users">
+                                    <span class="user-multi-select-label text-truncate" style="max-width: 120px;">
+                                        {% if supplier.user_display_name %}{{ supplier.user_display_name }}{% else %}<span class="text-muted">Select user(s)...</span>{% endif %}
+                                    </span>
+                                    <i class="bi bi-chevron-down ms-1 text-secondary" style="font-size: 0.75rem;"></i>
+                                </div>
+                                <input type="hidden" name="user_detail_ids" form="form-{{ supplier.id }}" class="user-multi-hidden-ids" value="{% for u in supplier.users_list %}{{ u.id }}{% if not forloop.last %},{% endif %}{% endfor %}">
+                                <div class="user-multi-select-dropdown">
+                                    <div class="user-multi-search-box">
+                                        <input type="text" class="form-control form-control-sm user-multi-filter" placeholder="Search user..." autocomplete="off">
+                                    </div>
+                                    <div class="user-multi-options">
+                                        {% for u in user_details_list %}
+                                        <div class="user-multi-option" data-id="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-display="{{ u.user_name }}{% if u.user_designation %} ({{ u.user_designation }}){% endif %}">
+                                            <input type="checkbox" class="form-check-input user-multi-checkbox" data-id="{{ u.id }}" {% if u.id in supplier.user_ids_list %}checked{% endif %}>
+                                            <span class="fw-semibold">{{ u.user_name }}</span>
+                                            {% if u.user_designation %}<span class="text-muted small ms-auto">({{ u.user_designation }})</span>{% endif %}
+                                        </div>
+                                        {% endfor %}
+                                        <div class="user-multi-no-results text-muted small px-3 py-2 d-none">No user found</div>
+                                    </div>
+                                    <div class="user-multi-add-btn">
+                                        <i class="bi bi-plus-circle me-1"></i>+ Add New User
+                                    </div>
+                                </div>
+                            </div>
                         </td>
                         <td>
                             <input type="text" name="gstin" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field js-gstin-input text-uppercase" value="{{ supplier.gstin|default:''|upper }}" maxlength="15" disabled>
@@ -138,17 +477,17 @@
                         <td>
                             <div class="input-group input-group-sm">
                                 <input type="number" name="payment_terms" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field" value="{{ supplier.payment_terms|default:'' }}" min="0" disabled>
-                                <span class="input-group-text">Weeks</span>
+                                <span class="input-group-text">Days</span>
                             </div>
                         </td>
-                        <td>
-                            <input type="text" name="address" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field" value="{{ supplier.address|default:'' }}" disabled>
+                        <td style="min-width: 220px; max-width: 320px;">
+                            <textarea name="address" form="form-{{ supplier.id }}" class="form-control form-control-sm master-edit-field js-auto-expand-address" rows="1" style="min-height: 31px; resize: vertical; background-color: transparent;" disabled title="{{ supplier.address|default:'' }}">{{ supplier.address|default:'' }}</textarea>
                         </td>
                         <td class="small text-muted text-nowrap">
                             {{ supplier.created_at|date:'Y-m-d H:i' }}
                         </td>
-                        <td>
-                            <div class="d-flex gap-1">
+                        <td class="text-center">
+                            <div class="d-flex justify-content-center gap-1">
                                 <button type="button" class="btn btn-primary btn-sm master-edit-btn text-nowrap">
                                     <i class="bi bi-pencil-square me-1"></i>Edit
                                 </button>
@@ -158,7 +497,7 @@
                                 <button type="button" class="btn btn-outline-secondary btn-sm master-cancel-btn d-none text-nowrap">
                                     Cancel
                                 </button>
-                                <button type="submit" name="action" value="delete" form="form-{{ supplier.id }}" class="btn btn-outline-danger btn-sm text-nowrap"
+                                <button type="submit" name="action" value="delete" form="form-{{ supplier.id }}" formnovalidate class="btn btn-outline-danger btn-sm text-nowrap"
                                         onclick="return confirm('Delete this supplier?');">
                                     <i class="bi bi-trash me-1"></i>Delete
                                 </button>
@@ -167,11 +506,54 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="11" class="text-center">No supplier records found.</td>
+                        <td colspan="12" class="text-center py-4 text-muted">No supplier records found.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+</div>
+
+<!-- User Detail Modal -->
+<div class="modal fade" id="userDetailModal" tabindex="-1" aria-labelledby="userDetailModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width: 420px;">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-primary text-white py-2 px-3">
+                <h6 class="modal-title fw-bold" id="userDetailModalLabel"><i class="bi bi-person-badge me-2"></i>User Details</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3">
+                <div class="d-flex align-items-center mb-3">
+                    <div class="avatar-circle bg-primary-subtle text-primary fw-bold fs-4 rounded-circle d-flex align-items-center justify-content-center me-3" style="width: 48px; height: 48px;">
+                        <i class="bi bi-person-fill"></i>
+                    </div>
+                    <div>
+                        <div class="fw-bold fs-6 text-dark" id="modalUserName">-</div>
+                        <span class="badge bg-secondary-subtle text-secondary" id="modalUserDesignation">-</span>
+                    </div>
+                </div>
+                <div class="bg-light rounded p-2 small">
+                    <div class="d-flex justify-content-between py-1 border-bottom">
+                        <span class="text-muted"><i class="bi bi-telephone me-1"></i>Phone:</span>
+                        <span class="fw-semibold text-dark" id="modalUserNumber">-</span>
+                    </div>
+                    <div class="d-flex justify-content-between py-1 border-bottom">
+                        <span class="text-muted"><i class="bi bi-envelope me-1"></i>Email:</span>
+                        <span class="fw-semibold text-dark" id="modalUserEmail">-</span>
+                    </div>
+                    <div class="d-flex justify-content-between py-1">
+                        <span class="text-muted"><i class="bi bi-briefcase me-1"></i>Designation:</span>
+                        <span class="fw-semibold text-dark" id="modalUserDesignationDetail">-</span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light py-2 px-3 justify-content-between">
+                <a href="{% url 'user_details' %}" id="modalUserMasterLink" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Open in User Details Master
+                </a>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
         </div>
     </div>
 </div>
@@ -186,38 +568,399 @@ document.addEventListener('input', function (e) {
     }
 });
 
+// Instant As-You-Type Live Table Search Filter
 const supplierSearchInput = document.getElementById('supplierSearchInput');
+const supplierSearchForm = document.getElementById('supplierSearchForm');
+
+function filterSupplierTable() {
+    if (!supplierSearchInput) return;
+    const filter = supplierSearchInput.value.toLowerCase().trim();
+    const tbody = document.querySelector('table tbody');
+    if (!tbody) return;
+    const rows = tbody.querySelectorAll('tr');
+    let visibleCount = 0;
+
+    const isEmailSearch = filter.includes('@') || filter.includes('.com') || filter.includes('.in');
+    const isPhoneSearch = /^[\d\s\+\-]+$/.test(filter) && filter.replace(/\D/g, '').length >= 3;
+
+    rows.forEach(row => {
+        if (row.classList.contains('js-search-empty-row') || row.querySelector('td[colspan]')) return;
+
+        if (!filter) {
+            row.style.display = '';
+            visibleCount++;
+            return;
+        }
+
+        const nameInput = row.querySelector('[name="supplier_name"]');
+        const suppName = nameInput ? nameInput.value.toLowerCase() : '';
+
+        const userWrapper = row.querySelector('.user-display-wrapper');
+        const userText = userWrapper ? userWrapper.textContent.toLowerCase() : '';
+
+        const phoneInput = row.querySelector('input[name="phone_number"]');
+        const phoneText = phoneInput ? phoneInput.value.toLowerCase() : '';
+
+        const emailInput = row.querySelector('[name="email"]');
+        const emailText = emailInput ? emailInput.value.toLowerCase() : '';
+
+        let isMatch = suppName.includes(filter) || userText.includes(filter);
+        if (isEmailSearch) {
+            isMatch = isMatch || emailText.includes(filter);
+        }
+        if (isPhoneSearch) {
+            isMatch = isMatch || phoneText.includes(filter.replace(/\D/g, ''));
+        }
+
+        row.style.display = isMatch ? '' : 'none';
+        if (isMatch) visibleCount++;
+    });
+
+    const countSpan = document.getElementById('supplierRowCount');
+    if (countSpan) {
+        countSpan.textContent = `Showing ${visibleCount} records`;
+    }
+
+    let emptyRow = tbody.querySelector('.js-search-empty-row');
+    if (visibleCount === 0 && filter) {
+        if (!emptyRow) {
+            emptyRow = document.createElement('tr');
+            emptyRow.className = 'js-search-empty-row';
+            emptyRow.innerHTML = '<td colspan="12" class="text-center py-4 text-muted"><i class="bi bi-search me-1"></i>No matching suppliers found.</td>';
+            tbody.appendChild(emptyRow);
+        } else {
+            emptyRow.style.display = '';
+        }
+    } else if (emptyRow) {
+        emptyRow.style.display = 'none';
+    }
+}
+
+// Hook up search listeners: live typing, search button, and prevent Enter reload
+if (supplierSearchForm) {
+    supplierSearchForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        filterSupplierTable();
+    });
+}
+
+// Update export links dynamically with search query
+const exportSupplierCsvBtn = document.getElementById('exportSupplierCsvBtn');
+const exportSupplierPdfBtn = document.getElementById('exportSupplierPdfBtn');
+function updateSupplierExportUrls() {
+    const q = supplierSearchInput ? supplierSearchInput.value.trim() : '';
+    const baseCsv = "{% url 'export_supplier_master' %}?format=csv";
+    const basePdf = "{% url 'export_supplier_master' %}?format=pdf";
+    if (exportSupplierCsvBtn) {
+        exportSupplierCsvBtn.href = q ? `${baseCsv}&search=${encodeURIComponent(q)}` : baseCsv;
+    }
+    if (exportSupplierPdfBtn) {
+        exportSupplierPdfBtn.href = q ? `${basePdf}&search=${encodeURIComponent(q)}` : basePdf;
+    }
+}
 if (supplierSearchInput) {
-    supplierSearchInput.addEventListener('input', function () {
-        const filter = this.value.toLowerCase().trim();
-        const rows = document.querySelectorAll('tbody tr');
-        let visibleCount = 0;
-        rows.forEach(row => {
-            const nameInput = row.querySelector('input[name="supplier_name"]');
-            if (nameInput) {
-                const name = nameInput.value.toLowerCase();
-                const isMatch = name.includes(filter);
-                row.style.display = isMatch ? '' : 'none';
-                if (isMatch) visibleCount++;
+    supplierSearchInput.addEventListener('input', updateSupplierExportUrls);
+}
+updateSupplierExportUrls();
+if (supplierSearchInput) {
+    supplierSearchInput.addEventListener('input', filterSupplierTable);
+    supplierSearchInput.addEventListener('keyup', filterSupplierTable);
+    supplierSearchInput.addEventListener('search', filterSupplierTable);
+}
+
+// Global active dropdown tracking for click outside
+let openDropdownManager = null;
+
+// Multi-Select Dropdown Component Logic
+function createUserMultiSelect(container, draftStorageKey, addNewUserUrl) {
+    if (!container) return null;
+
+    const trigger = container.querySelector('.user-multi-select-trigger');
+    const labelSpan = container.querySelector('.user-multi-select-label');
+    const hiddenInput = container.querySelector('.user-multi-hidden-ids');
+    const dropdown = container.querySelector('.user-multi-select-dropdown');
+    const filterInput = container.querySelector('.user-multi-filter');
+    const options = container.querySelectorAll('.user-multi-option');
+    const noResults = container.querySelector('.user-multi-no-results');
+    const addNewBtn = container.querySelector('.user-multi-add-btn');
+
+    if (!trigger || !dropdown || !hiddenInput) return null;
+
+    function getSelectedIds() {
+        const val = hiddenInput.value.trim();
+        if (!val) return [];
+        return val.split(',').map(s => s.trim()).filter(Boolean);
+    }
+
+    function updateDisplay() {
+        const selectedIds = getSelectedIds();
+        options.forEach(opt => {
+            const id = String(opt.dataset.id);
+            const isSel = selectedIds.includes(id);
+            opt.classList.toggle('selected', isSel);
+            const cb = opt.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = isSel;
+        });
+
+        if (selectedIds.length === 0) {
+            labelSpan.innerHTML = '<span class="text-muted">Select user(s)...</span>';
+            labelSpan.title = '';
+        } else if (selectedIds.length === 1) {
+            const firstOpt = Array.from(options).find(o => String(o.dataset.id) === selectedIds[0]);
+            const name = firstOpt ? (firstOpt.dataset.display || firstOpt.dataset.name) : '1 user';
+            labelSpan.textContent = name;
+            labelSpan.title = name;
+        } else {
+            const names = selectedIds.map(id => {
+                const opt = Array.from(options).find(o => String(o.dataset.id) === id);
+                return opt ? opt.dataset.name : id;
+            });
+            labelSpan.textContent = `${selectedIds.length} users selected (${names.slice(0, 2).join(', ')}${names.length > 2 ? '...' : ''})`;
+            labelSpan.title = names.join(', ');
+        }
+    }
+
+    function updateDropdownPosition() {
+        const rect = trigger.getBoundingClientRect();
+        dropdown.style.position = 'fixed';
+        dropdown.style.top = (rect.bottom + 2) + 'px';
+        dropdown.style.left = rect.left + 'px';
+        dropdown.style.width = Math.max(rect.width, 240) + 'px';
+        dropdown.style.zIndex = '999999';
+    }
+
+    function showDropdown() {
+        if (openDropdownManager && openDropdownManager !== hideDropdown) {
+            openDropdownManager();
+        }
+        updateDropdownPosition();
+        dropdown.classList.add('active-show');
+        trigger.classList.add('active');
+        if (filterInput) {
+            filterInput.value = '';
+            filterOptions('');
+            setTimeout(() => filterInput.focus(), 50);
+        }
+        openDropdownManager = hideDropdown;
+    }
+
+    function hideDropdown() {
+        dropdown.classList.remove('active-show');
+        trigger.classList.remove('active');
+        if (openDropdownManager === hideDropdown) {
+            openDropdownManager = null;
+        }
+    }
+
+    function filterOptions(q) {
+        const query = (q || '').toLowerCase().trim();
+        let matchCount = 0;
+        options.forEach(opt => {
+            const name = (opt.dataset.name || '').toLowerCase();
+            const desig = (opt.dataset.designation || '').toLowerCase();
+            const display = (opt.dataset.display || '').toLowerCase();
+            const matches = !query || name.includes(query) || desig.includes(query) || display.includes(query);
+            opt.classList.toggle('d-none', !matches);
+            if (matches) matchCount++;
+        });
+        if (noResults) {
+            noResults.classList.toggle('d-none', matchCount > 0 || !query);
+        }
+    }
+
+    function toggleOption(opt) {
+        const id = String(opt.dataset.id);
+        let selectedIds = getSelectedIds();
+        if (selectedIds.includes(id)) {
+            selectedIds = selectedIds.filter(x => x !== id);
+        } else {
+            selectedIds.push(id);
+        }
+        hiddenInput.value = selectedIds.join(',');
+        hiddenInput.dispatchEvent(new Event('change', { bubbles: true }));
+        trigger.classList.remove('is-invalid');
+        updateDisplay();
+    }
+
+    trigger.addEventListener('click', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dropdown.classList.contains('active-show')) {
+            hideDropdown();
+        } else {
+            showDropdown();
+        }
+    });
+
+    trigger.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (dropdown.classList.contains('active-show')) hideDropdown();
+            else showDropdown();
+        } else if (e.key === 'Escape') {
+            hideDropdown();
+        }
+    });
+
+    if (filterInput) {
+        filterInput.addEventListener('input', function() {
+            filterOptions(this.value);
+        });
+        filterInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                hideDropdown();
+                trigger.focus();
             }
         });
-        const countSpan = document.getElementById('supplierRowCount');
-        if (countSpan) {
-            countSpan.textContent = `Showing ${visibleCount} records`;
+        filterInput.addEventListener('click', function(e) {
+            e.stopPropagation();
+        });
+    }
+
+    options.forEach(opt => {
+        opt.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleOption(this);
+        });
+    });
+
+    if (addNewBtn) {
+        addNewBtn.addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const form = container.closest('form');
+            if (form && draftStorageKey) {
+                const formData = {};
+                form.querySelectorAll('input, select, textarea').forEach(inp => {
+                    if (inp.name && inp.name !== 'csrfmiddlewaretoken' && inp.name !== 'action') {
+                        formData[inp.name] = inp.value;
+                    }
+                });
+                sessionStorage.setItem(draftStorageKey, JSON.stringify(formData));
+            }
+            const returnUrl = encodeURIComponent(window.location.pathname + window.location.search);
+            const targetUrl = addNewUserUrl || "{% url 'user_details' %}";
+            window.location.href = `${targetUrl}?return_url=${returnUrl}`;
+        });
+    }
+
+    updateDisplay();
+
+    return {
+        updateDisplay,
+        getSelectedIds,
+        setSelectedIds: function(ids) {
+            hiddenInput.value = (ids || []).join(',');
+            updateDisplay();
+        },
+        reset: function() {
+            hiddenInput.value = hiddenInput.dataset.originalValue || '';
+            updateDisplay();
+        },
+        saveOriginal: function() {
+            hiddenInput.dataset.originalValue = hiddenInput.value;
+        },
+        hideDropdown
+    };
+}
+
+// Global click outside to close open dropdown
+document.addEventListener('click', function(e) {
+    if (openDropdownManager) {
+        const isClickInsideTrigger = e.target.closest('.user-multi-select-trigger');
+        const isClickInsideDropdown = e.target.closest('.user-multi-select-dropdown');
+        if (!isClickInsideTrigger && !isClickInsideDropdown) {
+            openDropdownManager();
+        }
+    }
+});
+
+window.addEventListener('scroll', function() {
+    if (openDropdownManager) {
+        const activeDd = document.querySelector('.user-multi-select-dropdown.active-show');
+        if (activeDd) {
+            const container = activeDd.closest('.user-multi-select-container');
+            if (container) {
+                const trigger = container.querySelector('.user-multi-select-trigger');
+                if (trigger) {
+                    const rect = trigger.getBoundingClientRect();
+                    activeDd.style.top = (rect.bottom + 2) + 'px';
+                    activeDd.style.left = rect.left + 'px';
+                }
+            }
+        }
+    }
+}, true);
+
+window.addEventListener('resize', function() {
+    if (openDropdownManager) {
+        openDropdownManager();
+    }
+});
+
+// Top form submission validation
+const addForm = document.getElementById('addSupplierForm');
+if (addForm) {
+    addForm.addEventListener('submit', function(e) {
+        const hiddenIds = addForm.querySelector('.user-multi-hidden-ids');
+        const trigger = addForm.querySelector('.user-multi-select-trigger');
+        if (hiddenIds && !hiddenIds.value.trim()) {
+            e.preventDefault();
+            if (trigger) {
+                trigger.classList.add('is-invalid');
+                trigger.focus();
+                alert('Please select at least one user from User Details.');
+            }
+            return false;
         }
     });
 }
 
+// User Modal Trigger & Row Inline Edit
 document.addEventListener('click', function (e) {
+    const userModalTrigger = e.target.closest('.js-show-user-modal');
+    if (userModalTrigger) {
+        e.preventDefault();
+        const userName = userModalTrigger.dataset.userName || '-';
+        const userNumber = userModalTrigger.dataset.userNumber || '-';
+        const userEmail = userModalTrigger.dataset.userEmail || '-';
+        const userDesignation = userModalTrigger.dataset.userDesignation || '-';
+        const searchUrl = userModalTrigger.dataset.userSearchUrl || "{% url 'user_details' %}";
+
+        document.getElementById('modalUserName').textContent = userName;
+        document.getElementById('modalUserDesignation').textContent = userDesignation !== '-' ? userDesignation : 'No Designation';
+        document.getElementById('modalUserNumber').textContent = userNumber;
+        document.getElementById('modalUserEmail').textContent = userEmail;
+        document.getElementById('modalUserDesignationDetail').textContent = userDesignation;
+        document.getElementById('modalUserMasterLink').href = searchUrl;
+
+        const modalEl = document.getElementById('userDetailModal');
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        modal.show();
+        return;
+    }
+
     const editButton = e.target.closest('.master-edit-btn');
     const cancelButton = e.target.closest('.master-cancel-btn');
 
     if (editButton) {
         const row = editButton.closest('tr');
         row.querySelectorAll('.master-edit-field').forEach(field => {
-            field.dataset.originalValue = field.value;
-            field.disabled = false;
+            if (field.classList.contains('user-multi-select-container')) {
+                field.classList.remove('d-none');
+                if (field.multiSelectInstance) {
+                    field.multiSelectInstance.saveOriginal();
+                }
+            } else {
+                field.dataset.originalValue = field.value;
+                field.disabled = false;
+                field.classList.remove('d-none');
+            }
         });
+        const displayWrapper = row.querySelector('.user-display-wrapper');
+        if (displayWrapper) displayWrapper.classList.add('d-none');
+
         row.querySelector('.master-save-btn').classList.remove('d-none');
         row.querySelector('.master-cancel-btn').classList.remove('d-none');
         editButton.classList.add('d-none');
@@ -227,22 +970,154 @@ document.addEventListener('click', function (e) {
     if (cancelButton) {
         const row = cancelButton.closest('tr');
         row.querySelectorAll('.master-edit-field').forEach(field => {
-            field.value = field.dataset.originalValue || '';
-            field.disabled = true;
+            if (field.classList.contains('user-multi-select-container')) {
+                field.classList.add('d-none');
+                if (field.multiSelectInstance) {
+                    field.multiSelectInstance.reset();
+                    field.multiSelectInstance.hideDropdown();
+                }
+            } else {
+                field.value = field.dataset.originalValue || '';
+                field.disabled = true;
+            }
         });
+        const displayWrapper = row.querySelector('.user-display-wrapper');
+        if (displayWrapper) displayWrapper.classList.remove('d-none');
+
         row.querySelector('.master-edit-btn').classList.remove('d-none');
         row.querySelector('.master-save-btn').classList.add('d-none');
         cancelButton.classList.add('d-none');
     }
 });
 
+// Validate inline row edit before submitting
+document.addEventListener('click', function(e) {
+    const saveBtn = e.target.closest('.master-save-btn');
+    if (saveBtn) {
+        const row = saveBtn.closest('tr');
+        if (row) {
+            const hiddenIds = row.querySelector('.user-multi-hidden-ids');
+            const trigger = row.querySelector('.user-multi-select-trigger');
+            if (hiddenIds && !hiddenIds.value.trim()) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (trigger) {
+                    trigger.classList.add('is-invalid');
+                    trigger.focus();
+                    alert('User Details is mandatory. Please select at least one user.');
+                }
+                return false;
+            }
+        }
+    }
+});
+
 document.addEventListener('submit', function (e) {
     if (!e.target.classList.contains('dpr-inline-row-form')) return;
-    Array.from(e.target.elements).forEach(field => {
-        if (field.classList.contains('master-edit-field')) {
-            field.disabled = false;
+    const isDelete = (e.submitter && e.submitter.value === 'delete') || (document.activeElement && document.activeElement.value === 'delete');
+    if (!isDelete) {
+        const formId = e.target.id;
+        const row = document.querySelector(`button[form="${formId}"].master-save-btn`)?.closest('tr') || e.target.closest('tr');
+        if (row) {
+            const hiddenIds = row.querySelector('.user-multi-hidden-ids');
+            const trigger = row.querySelector('.user-multi-select-trigger');
+            if (hiddenIds && !hiddenIds.value.trim()) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (trigger) {
+                    trigger.classList.add('is-invalid');
+                    trigger.focus();
+                    alert('User Details is mandatory. Please select at least one user.');
+                }
+                return false;
+            }
+        }
+        Array.from(e.target.elements).forEach(field => {
+            if (field.classList.contains('master-edit-field')) {
+                field.disabled = false;
+            }
+        });
+    }
+});
+
+// Initialize multi-select components on page load
+document.addEventListener('DOMContentLoaded', function() {
+    // 1. Top Add Form Multi-Select
+    const topMultiEl = document.querySelector('#addSupplierForm .user-multi-select-container');
+    let topMultiCtrl = null;
+    if (topMultiEl) {
+        topMultiCtrl = createUserMultiSelect(topMultiEl, 'dpr_supplier_form_draft', "{% url 'user_details' %}");
+        topMultiEl.multiSelectInstance = topMultiCtrl;
+    }
+
+    // 2. Table Row Multi-Selects (for Edit)
+    document.querySelectorAll('tbody tr .user-multi-select-container').forEach(rowMultiEl => {
+        const ctrl = createUserMultiSelect(rowMultiEl, null, "{% url 'user_details' %}");
+        rowMultiEl.multiSelectInstance = ctrl;
+    });
+
+    // 3. Draft data recovery from sessionStorage if returning from Add New User
+    const draftData = sessionStorage.getItem('dpr_supplier_form_draft');
+    if (draftData) {
+        try {
+            const parsed = JSON.parse(draftData);
+            const topForm = document.getElementById('addSupplierForm');
+            if (topForm && parsed) {
+                Object.entries(parsed).forEach(([k, v]) => {
+                    const el = topForm.querySelector(`[name="${k}"]`);
+                    if (el && (!el.value || el.value === '')) {
+                        el.value = v;
+                    }
+                });
+            }
+        } catch(err) {}
+        sessionStorage.removeItem('dpr_supplier_form_draft');
+    }
+
+    // 4. Handle preselected user id from URL query parameter
+    const urlParams = new URLSearchParams(window.location.search);
+    const selectedUserId = urlParams.get('selected_user_id') || urlParams.get('user_detail_id');
+    if (selectedUserId && topMultiCtrl) {
+        const currentSelected = topMultiCtrl.getSelectedIds();
+        if (!currentSelected.includes(String(selectedUserId))) {
+            currentSelected.push(String(selectedUserId));
+            topMultiCtrl.setSelectedIds(currentSelected);
+        }
+    }
+
+    // Auto-expand fields dynamically so long entries are completely visible
+    function autoExpandAddressField(el) {
+        if (!el) return;
+        const minH = parseInt(el.style.minHeight) || 31;
+        if (!el.value || !el.value.trim()) {
+            el.style.height = minH + 'px';
+            return;
+        }
+        el.style.height = minH + 'px';
+        const scrollH = el.scrollHeight;
+        if (scrollH > minH + 4) {
+            el.style.height = scrollH + 'px';
+        } else {
+            el.style.height = minH + 'px';
+        }
+    }
+
+    document.addEventListener('input', function(e) {
+        if (e.target && (e.target.classList.contains('js-auto-expand-address') || e.target.classList.contains('js-auto-expand'))) {
+            autoExpandAddressField(e.target);
         }
     });
+
+    document.addEventListener('focusin', function(e) {
+        if (e.target && (e.target.classList.contains('js-auto-expand-address') || e.target.classList.contains('js-auto-expand'))) {
+            autoExpandAddressField(e.target);
+        }
+    });
+
+    // Expand on initial page load
+    setTimeout(function() {
+        document.querySelectorAll('.js-auto-expand-address, .js-auto-expand').forEach(autoExpandAddressField);
+    }, 100);
 });
 </script>
 {% endblock %}

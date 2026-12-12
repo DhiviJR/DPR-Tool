@@ -36,17 +36,57 @@ SECRET_KEY = os.environ.get(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() == 'true'
 
-ALLOWED_HOSTS = [
+_env_allowed_hosts = [
     host.strip()
     for host in os.environ.get('DJANGO_ALLOWED_HOSTS', '').split(',')
     if host.strip()
-] or ['*']
+]
+ALLOWED_HOSTS = _env_allowed_hosts or ['*']
+if ALLOWED_HOSTS and '*' not in ALLOWED_HOSTS:
+    _expanded_hosts = set(ALLOWED_HOSTS)
+    for _h in list(ALLOWED_HOSTS):
+        if not _h.startswith('.'):
+            if _h.endswith('.'):
+                _expanded_hosts.add(_h.rstrip('.'))
+            else:
+                _expanded_hosts.add(_h + '.')
+    _expanded_hosts.update([
+        'demo-orbit.dpr.mesinstruments.co.in',
+        'demo-orbit.dpr.mesinstruments.co.in.',
+        'mbt-orbit.mesinstruments.co.in',
+        'mbt-orbit.mesinstruments.co.in.',
+        '.mesinstruments.co.in',
+    ])
+    ALLOWED_HOSTS = list(_expanded_hosts)
 
-CSRF_TRUSTED_ORIGINS = [
+_env_csrf_origins = [
     origin.strip()
     for origin in os.environ.get('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',')
     if origin.strip()
-] or ['http://127.0.0.1:8000', 'http://localhost:8000']
+]
+_base_csrf_origins = _env_csrf_origins or [
+    'http://127.0.0.1:8000',
+    'http://localhost:8000',
+]
+_base_csrf_origins.extend([
+    'https://demo-orbit.dpr.mesinstruments.co.in',
+    'http://demo-orbit.dpr.mesinstruments.co.in',
+    'https://mbt-orbit.mesinstruments.co.in',
+    'http://mbt-orbit.mesinstruments.co.in',
+    'https://*.mesinstruments.co.in',
+    'http://*.mesinstruments.co.in',
+])
+
+_expanded_csrf_origins = set()
+for _orig in _base_csrf_origins:
+    _clean_orig = _orig.rstrip('/')
+    _expanded_csrf_origins.add(_clean_orig)
+    if not _clean_orig.endswith('.'):
+        _expanded_csrf_origins.add(_clean_orig + '.')
+    else:
+        _expanded_csrf_origins.add(_clean_orig.rstrip('.'))
+
+CSRF_TRUSTED_ORIGINS = sorted(list(_expanded_csrf_origins))
 
 
 # Application definition
@@ -178,8 +218,8 @@ EMAIL_BACKEND = os.environ.get(
 # EMAIL_FILE_PATH = os.path.join(BASE_DIR, 'sent_emails')
 EMAIL_HOST = os.environ.get('DJANGO_EMAIL_HOST', 'mail.mesinstruments.co.in')
 EMAIL_PORT = int(os.environ.get('DJANGO_EMAIL_PORT', '465'))
-EMAIL_HOST_USER = os.environ.get('DJANGO_EMAIL_HOST_USER', 'info@mesinstruments.co.in')
-EMAIL_HOST_PASSWORD = os.environ.get('DJANGO_EMAIL_HOST_PASSWORD', 'Info@987654321')
+EMAIL_HOST_USER = os.environ.get('DJANGO_EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('DJANGO_EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.environ.get('DJANGO_EMAIL_USE_TLS', 'False').lower() == 'true'
 EMAIL_USE_SSL = os.environ.get('DJANGO_EMAIL_USE_SSL', 'True').lower() == 'true'
 EMAIL_TIMEOUT = int(os.environ.get('DJANGO_EMAIL_TIMEOUT', '30'))
@@ -189,7 +229,7 @@ DEFAULT_FROM_EMAIL = os.environ.get(
 )
 SUPPLIER_RFQ_TO_EMAIL = os.environ.get(
     'DJANGO_SUPPLIER_RFQ_TO_EMAIL',
-    'ftp@mesinstruments.co.in'
+    'purchase@mesinstruments.co.in'
 )
 # IMAP Settings for Inbox Sync
 EMAIL_IMAP_HOST = os.environ.get('DJANGO_EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')

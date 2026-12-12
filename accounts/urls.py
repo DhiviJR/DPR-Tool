@@ -3,6 +3,7 @@ from . import views
 
 urlpatterns = [
     path('', views.dashboard, name='dashboard'),
+    path('ae/details/<str:section>/', views.ae_section_details, name='ae_section_details'),
     path('dpr-view/', views.dpr_view, name='dpr_view'),
     path('customer-po-product-details/', views.customer_po_product_details, name='customer_po_product_details'),
     path('supplier-po-product-details/', views.supplier_po_product_details, name='supplier_po_product_details'),
@@ -23,8 +24,16 @@ urlpatterns = [
     path('rfq/<int:rfq_id>/send-reply/', views.send_rfq_email_reply, name='send_rfq_email_reply'),
     path('rfq/<int:rfq_id>/sync-inbox/', views.sync_rfq_email_inbox, name='sync_rfq_email_inbox'),
     path('rfq/<int:rfq_id>/quotation/download/', views.rfq_quotation_download, name='rfq_quotation_download'),
+    path('rfq/<int:rfq_id>/send-for-approval/', views.rfq_send_for_approval, name='rfq_send_for_approval'),
+    path('rfq/approval-statuses/', views.rfq_approval_statuses, name='rfq_approval_statuses'),
+    path('rfq/<int:rfq_id>/quotation-approval/', views.rfq_quotation_approval, name='rfq_quotation_approval'),
+    path('rfq/pending-approvals/', views.rfq_pending_approvals, name='rfq_pending_approvals'),
+    path('rfq/sla-alerts/', views.rfq_sla_alerts, name='rfq_sla_alerts'),
     path('dpr/<int:dpr_id>/products/', views.dpr_products, name='dpr_products'),
     path('dpr/<int:dpr_id>/documents/download/', views.dpr_documents_download, name='dpr_documents_download'),
+    path('dpr/<int:dpr_id>/bunch-documents/', views.dpr_bunch_documents, name='dpr_bunch_documents'),
+    path('dpr/bunch-documents/<int:doc_id>/delete/', views.delete_dpr_bunch_document, name='delete_dpr_bunch_document'),
+    path('dpr/email-detail/<int:record_id>/', views.get_email_record_detail, name='dpr_email_detail'),
     path('dpr/<int:dpr_id>/generate-po/', views.generate_supplier_po, name='generate_supplier_po'),
     path('dpr/<int:dpr_id>/send-po-email/', views.send_supplier_po_email, name='send_supplier_po_email'),
     path('dpr/<int:dpr_id>/supplier-email-thread/', views.get_supplier_email_thread, name='get_supplier_email_thread'),
@@ -43,6 +52,7 @@ urlpatterns = [
     path('dpr/<int:dpr_id>/edit/', views.customer_order_edit, name='customer_order_edit'),
     path('dpr/<int:dpr_id>/supplier/', views.dpr_supplier, name='dpr_supplier'),
     path('dpr/<int:dpr_id>/status/', views.dpr_status_update, name='dpr_status_update'),
+    path('dpr/<int:dpr_id>/delete/', views.delete_dpr, name='delete_dpr'),
 
     path('login/', views.user_login, name='login'),
     path('logout/', views.user_logout, name='logout'),
@@ -50,7 +60,11 @@ urlpatterns = [
 
     path('customer-order/', views.customer_order, name='customer_order'),
     path('customer-details/', views.customer_details, name='customer_details'),
+    path('region-details/', views.region_details, name='region_details'),
+    path('customer-details/export/', views.export_customer_master, name='export_customer_master'),
     path('supplier-details/', views.supplier_details, name='supplier_details'),
+    path('supplier-details/export/', views.export_supplier_master, name='export_supplier_master'),
+    path('user-details/', views.user_details, name='user_details'),
     path('add-customer/',views.add_customer,name='add_customer'
 ),
     path('add-supplier/', views.add_supplier, name='add_supplier'),
@@ -59,5 +73,6 @@ urlpatterns = [
     path('check-customer-po-number/', views.check_customer_po_number, name='check_customer_po_number'),
     path('send-invoice-email/', views.send_invoice_email, name='send_invoice_email'),
     path('sync-all-mail/', views.sync_all_mail, name='sync_all_mail'),
+    path('email-settings/', views.email_settings_view, name='email_settings'),
 ]
 

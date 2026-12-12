@@ -316,7 +316,7 @@
                 </div>
                 <div class="mb-3">
                     <label for="partialInvoiceDcAttachment" class="form-label">Attachment</label>
-                    <input type="file" id="partialInvoiceDcAttachment" class="form-control">
+                    <input type="file" id="partialInvoiceDcAttachment" class="form-control" multiple>
                 </div>
             </div>
             <div class="modal-footer">
@@ -348,7 +348,7 @@
                 </div>
                 <div class="mb-3">
                     <label for="invoiceDcAttachment" class="form-label">Attachment</label>
-                    <input type="file" id="invoiceDcAttachment" class="form-control">
+                    <input type="file" id="invoiceDcAttachment" class="form-control" multiple>
                 </div>
             </div>
             <div class="modal-footer">
@@ -436,7 +436,11 @@ function postStatusUpdate(row, selectElement, status, payload = {}) {
     if (payload.invoiceDcNumber) {
         formData.append('invoice_dc_number', payload.invoiceDcNumber);
     }
-    if (payload.invoiceDcAttachment) {
+    if (payload.invoiceDcAttachments && payload.invoiceDcAttachments.length > 0) {
+        for (let i = 0; i < payload.invoiceDcAttachments.length; i++) {
+            formData.append('invoice_dc_attachment', payload.invoiceDcAttachments[i]);
+        }
+    } else if (payload.invoiceDcAttachment) {
         formData.append('invoice_dc_attachment', payload.invoiceDcAttachment);
     }
 
@@ -645,7 +649,8 @@ document.getElementById('savePartialDeliveryBtn').addEventListener('click', func
 
     const deliveryDetailType = document.getElementById('partialDeliveryDetailType').value;
     const invoiceDcNumber = document.getElementById('partialInvoiceDcNumber').value.trim();
-    const invoiceDcAttachment = document.getElementById('partialInvoiceDcAttachment').files[0];
+    const invoiceDcAttachmentFiles = document.getElementById('partialInvoiceDcAttachment').files;
+    const invoiceDcAttachment = invoiceDcAttachmentFiles[0];
     const numberLabel = deliveryDetailType === 'dc' ? 'DC Number' : 'Invoice number';
 
     if (!invoiceDcNumber) {
@@ -665,7 +670,8 @@ document.getElementById('savePartialDeliveryBtn').addEventListener('click', func
             quantityDelivered: enteredQty,
             deliveryDetailType: deliveryDetailType,
             invoiceDcNumber: invoiceDcNumber,
-            invoiceDcAttachment: invoiceDcAttachment
+            invoiceDcAttachment: invoiceDcAttachment,
+            invoiceDcAttachments: invoiceDcAttachmentFiles
         }
     );
 
@@ -687,7 +693,8 @@ document.getElementById('saveDeliveredDetailsBtn').addEventListener('click', fun
     if (!pendingDeliveredUpdate) return;
     const deliveryDetailType = document.getElementById('deliveryDetailType').value;
     const invoiceDcNumber = document.getElementById('invoiceDcNumber').value.trim();
-    const invoiceDcAttachment = document.getElementById('invoiceDcAttachment').files[0];
+    const invoiceDcAttachmentFiles = document.getElementById('invoiceDcAttachment').files;
+    const invoiceDcAttachment = invoiceDcAttachmentFiles[0];
     const numberLabel = deliveryDetailType === 'dc' ? 'DC Number' : 'Invoice number';
 
     if (!invoiceDcNumber) {
@@ -706,7 +713,8 @@ document.getElementById('saveDeliveredDetailsBtn').addEventListener('click', fun
         {
             deliveryDetailType: deliveryDetailType,
             invoiceDcNumber: invoiceDcNumber,
-            invoiceDcAttachment: invoiceDcAttachment
+            invoiceDcAttachment: invoiceDcAttachment,
+            invoiceDcAttachments: invoiceDcAttachmentFiles
         }
     );
 
@@ -1057,7 +1065,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             <input type="hidden" name="product_type_${p.id}" value="${p.product_type || 'P0011'}">
                         </td>
                         <td class="align-top p-1" style="border: 1px solid #000;">
-                            <textarea name="description_${p.id}" class="invoice-textarea-clean" rows="6">${p.description || p.product_name}</textarea>
+                            <textarea name="description_${p.id}" class="invoice-textarea-clean js-auto-expand" rows="6" style="resize: vertical;">${p.description || p.product_name}</textarea>
                         </td>
                         <td class="text-center align-top p-1" style="border: 1px solid #000; width: 80px; font-size: 0.78rem;">
                             <input type="text" name="hsn_${p.id}" value="${p.hsn_code || '90173029'}" class="invoice-input-clean text-center" style="font-size: 0.76rem;">
@@ -1460,7 +1468,7 @@ document.addEventListener('DOMContentLoaded', function() {
                                                 <tr>
                                                     <td style="font-weight: 600;">Shipping Address :</td>
                                                     <td colspan="3">
-                                                        <input type="text" name="shipping_address" id="sheetShippingAddress" class="invoice-input-clean" placeholder="Optional shipping address">
+                                                        <textarea name="shipping_address" id="sheetShippingAddress" class="invoice-input-clean js-auto-expand" rows="1" placeholder="Optional shipping address" style="min-height: 28px; resize: vertical; overflow-y: hidden;"></textarea>
                                                     </td>
                                                 </tr>
                                             </tbody>
@@ -1592,7 +1600,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label fw-semibold">Select Address Printout Attachment:</label>
-                        <input type="file" name="address_attachment" id="addressPrintoutFileInput" class="form-control" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" required>
+                        <input type="file" name="address_attachment" id="addressPrintoutFileInput" class="form-control" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" multiple required>
                     </div>
                     <div id="addressPrintoutPreviewContainer" class="d-none alert alert-light border">
                         <span class="small text-muted d-block mb-1">Current Attachment:</span>

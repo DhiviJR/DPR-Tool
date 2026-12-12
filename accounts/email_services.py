@@ -154,6 +154,7 @@ def send_threaded_rfq_email(
     body,
     to_emails,
     cc_emails=None,
+    bcc_emails=None,
     attachments=None,
     parent_message_id=None
 ):
@@ -163,6 +164,7 @@ def send_threaded_rfq_email(
     """
     to_list = [e.strip() for e in (to_emails or []) if e and e.strip()]
     cc_list = [e.strip() for e in (cc_emails or []) if e and e.strip()]
+    bcc_list = [e.strip() for e in (bcc_emails or []) if e and e.strip()]
 
     # If rfq is None, attempt to resolve it from parent message or subject/body
     if not rfq and parent_message_id:
@@ -213,6 +215,7 @@ def send_threaded_rfq_email(
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=to_list,
         cc=cc_list,
+        bcc=bcc_list,
         headers=headers
     )
 
@@ -265,6 +268,15 @@ def _append_to_imap_sent_folder(email_obj):
     imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
     imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
     imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+
+    if not imap_user or not imap_password:
+        try:
+            from .email_config_utils import load_email_settings_to_runtime
+            load_email_settings_to_runtime()
+            imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
+            imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+        except Exception:
+            pass
 
     if not imap_user or not imap_password:
         logger.warning("IMAP Sent Append: Email credentials not configured.")
@@ -501,10 +513,11 @@ def _match_email_to_rfq(subject, body, from_str, to_str, in_reply_to=None, refer
     return None
 
 
-def sync_rfq_inbox(rfq=None, mail=None, scan_limit=300):
+def sync_rfq_inbox(rfq=None, mail=None, scan_limit=300, since_days=90):
     """
     Connects to IMAP server, fetches inbox headers in a single fast batch,
     matches them in memory against RFQs, and downloads full messages ONLY for new matching RFQ emails.
+    By default filters by the last 3 months (since_days=90).
     Returns (synced_count, error_message).
     """
     imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
@@ -513,7 +526,16 @@ def sync_rfq_inbox(rfq=None, mail=None, scan_limit=300):
     imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
 
     if not imap_user or not imap_password:
-        return 0, "Email credentials not configured in settings."
+        try:
+            from .email_config_utils import load_email_settings_to_runtime
+            load_email_settings_to_runtime()
+            imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
+            imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+        except Exception:
+            pass
+
+    if not imap_user or not imap_password:
+        return 0, "Email credentials not configured in settings or Email Settings UI."
 
     synced_count = 0
     close_mail_at_end = False
@@ -524,17 +546,37 @@ def sync_rfq_inbox(rfq=None, mail=None, scan_limit=300):
             mail.login(imap_user, imap_password)
             close_mail_at_end = True
 
-        status, _ = mail.select('INBOX', readonly=True)
+        status, select_data = mail.select('INBOX', readonly=True)
         if status != 'OK':
             return 0, "Unable to select INBOX."
 
-        status, data = mail.search(None, 'ALL')
-        if status != 'OK' or not data[0]:
-            return 0, None
+        limit_val = scan_limit if (scan_limit and isinstance(scan_limit, int) and scan_limit > 0) else 100
+        total_msgs = 0
+        if select_data and select_data[0] and select_data[0].isdigit():
+            total_msgs = int(select_data[0])
 
-        msg_nums = data[0].split()
-        limit_val = scan_limit if (scan_limit and isinstance(scan_limit, int) and scan_limit > 0) else 300
-        recent_nums = msg_nums[-limit_val:]
+        recent_nums = []
+        if since_days and isinstance(since_days, int) and since_days > 0:
+            try:
+                import datetime
+                since_date = (timezone.now() - datetime.timedelta(days=since_days)).strftime('%d-%b-%Y')
+                search_st, search_data = mail.search(None, f'(SINCE "{since_date}")')
+                if search_st == 'OK' and search_data and search_data[0]:
+                    recent_nums = search_data[0].split()
+            except Exception:
+                recent_nums = []
+
+        if not recent_nums:
+            if total_msgs > 0:
+                start_num = max(1, total_msgs - limit_val + 1)
+                recent_nums = [str(i).encode() for i in range(start_num, total_msgs + 1)]
+            else:
+                status, data = mail.search(None, 'ALL')
+                if status != 'OK' or not data[0]:
+                    return 0, None
+                msg_nums = data[0].split()
+                recent_nums = msg_nums[-limit_val:]
+
         if not recent_nums:
             return 0, None
 

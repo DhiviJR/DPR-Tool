@@ -3,6 +3,7 @@ import re
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import Count, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -28,12 +29,26 @@ def dashboard(request):
     date_filter = request.GET.get('date_filter', 'all')
     start_date = request.GET.get('start_date', '')
     end_date = request.GET.get('end_date', '')
+    sub_category = request.GET.get('sub_category', 'ALL')
+    vp_tag = request.GET.get('vp_tag', 'ALL')
+    tab = request.GET.get('tab', 'all')
 
     non_cust_q = Q()
     for pat in NON_CUSTOMER_SENDER_PATTERNS:
         non_cust_q |= Q(sender__icontains=pat)
 
     base_records = EmailRecord.objects.all()
+
+    # Application Engineer only works on RFQ / PO mails. A mail that an admin
+    # re-categorised to Quotation Request / Purchase Order (final_category) is
+    # included even when the AI category was something else.
+    is_app_engineer = getattr(request.user, 'role', '') == 'APP_ENGINEER'
+    if is_app_engineer:
+        base_records = base_records.filter(
+            Q(final_category__in=['QUOTATION_REQUEST', 'VENDOR_PRICE', 'CUSTOMER_ORDER']) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) &
+             Q(ai_category__in=['QUOTATION_REQUEST', 'ENQUIRY', 'VENDOR_PRICE', 'CUSTOMER_ORDER']))
+        )
 
     # Smart Date Filtering
     now = timezone.now()
@@ -70,11 +85,34 @@ def dashboard(request):
     records = base_records.order_by('-received_at', '-id')
     total_emails_count = records.count()
 
+    qr_all_count = 0
+    qr_priority_count = 0
+    qr_focus_count = 0
     if selected_category == 'QUOTATION_REQUEST':
         records = records.filter(
             (Q(ai_category__in=['QUOTATION_REQUEST', 'ENQUIRY']) & ~non_cust_q) |
             Q(final_category__in=['QUOTATION_REQUEST', 'ENQUIRY'])
         )
+        if sub_category in ('STANDARD', 'NON_STANDARD', 'PROJECT_PROPOSAL'):
+            records = records.filter(quotation_sub_category=sub_category)
+        else:
+            sub_category = 'ALL'
+
+        overdue_q = Q(is_added_to_rfq=False) & (
+            (Q(quotation_sub_category='STANDARD') & Q(received_at__lte=now - datetime.timedelta(days=3))) |
+            (Q(quotation_sub_category='NON_STANDARD') & Q(received_at__lte=now - datetime.timedelta(days=5))) |
+            (Q(quotation_sub_category='PROJECT_PROPOSAL') & Q(received_at__lte=now - datetime.timedelta(days=10)))
+        )
+        qr_all_count = records.count()
+        qr_priority_count = records.filter(vendor_price_tag='PRIORITY').count()
+        qr_focus_count = records.filter(vendor_price_tag='FOCUS').count()
+
+        if tab == 'priority':
+            records = records.filter(vendor_price_tag='PRIORITY')
+        elif tab == 'focus':
+            records = records.filter(vendor_price_tag='FOCUS')
+        else:
+            tab = 'all'
     elif selected_category == 'CUSTOMER_ORDER':
         records = records.filter(
             (Q(ai_category='CUSTOMER_ORDER') & ~non_cust_q) |
@@ -85,12 +123,25 @@ def dashboard(request):
     else:
         selected_category = ''
 
+    vp_counts = {'all': 0, 'priority': 0, 'focus': 0}
+    if selected_category == 'VENDOR_PRICE':
+        vp_counts['all'] = records.count()
+        vp_counts['priority'] = records.filter(vendor_price_tag='PRIORITY').count()
+        vp_counts['focus'] = records.filter(vendor_price_tag='FOCUS').count()
+        if vp_tag in ('PRIORITY', 'FOCUS'):
+            records = records.filter(vendor_price_tag=vp_tag)
+        else:
+            vp_tag = 'ALL'
+    else:
+        vp_tag = 'ALL'
+
     counts_raw = {item['ai_category']: item['total'] for item in base_records.values('ai_category').annotate(total=Count('id'))}
     category_order = [
-        'CUSTOMER_ORDER',
-        'PAYMENT_INVOICE',
-        'DISPATCH',
         'QUOTATION_REQUEST',
+        'VENDOR_PRICE',
+        'CUSTOMER_ORDER',
+        'DISPATCH',
+        'PAYMENT_INVOICE',
         'OTHERS',
         'SUPPORT_COMPLAINT',
     ]
@@ -111,8 +162,51 @@ def dashboard(request):
     )
     counts['CUSTOMER_ORDER'] = cust_order_qs.count()
 
+    if is_app_engineer:
+        total_emails_count = (
+            counts.get('QUOTATION_REQUEST', 0)
+            + counts.get('VENDOR_PRICE', 0)
+            + counts.get('CUSTOMER_ORDER', 0)
+        )
+
+    records = list(records[:100])
+
+    # Link each email to the RFQ / PO (DPR) record that was created from it,
+    # so the dashboard can show the RFQ number and the customer PO number.
+    email_ids = [r.id for r in records]
+    rfq_by_email = {}
+    dpr_by_email = {}
+    if email_ids:
+        from dpr.models import DPR
+        from rfq.models import RFQ
+        for rq in RFQ.objects.filter(source_email_id__in=email_ids).order_by('-id'):
+            rfq_by_email.setdefault(rq.source_email_id, rq)
+        for dp in DPR.objects.filter(source_email_id__in=email_ids).order_by('-id'):
+            dpr_by_email.setdefault(dp.source_email_id, dp)
+    for record in records:
+        record.linked_rfq = rfq_by_email.get(record.id)
+        record.linked_dpr = dpr_by_email.get(record.id)
+
+    # Supplier PO numbers raised against each linked DPR, shown on the PO badge.
+    dpr_ids = [r.linked_dpr.id for r in records if r.linked_dpr]
+    supplier_po_by_dpr = {}
+    if dpr_ids:
+        from products.models import SupplierProduct
+        for sp in SupplierProduct.objects.filter(
+            customer_product__dpr_id__in=dpr_ids
+        ).select_related('customer_product__dpr').order_by('id'):
+            dp = sp.customer_product.dpr
+            po_num = (sp.po_number or '').strip()
+            if not po_num:
+                po_num = f'SPO-{(dp.po_date or dp.created_at.date()):%Y%m%d}-{dp.id:04d}-{(sp.supplier_id or 0):04d}'
+            numbers = supplier_po_by_dpr.setdefault(dp.id, [])
+            if po_num not in numbers:
+                numbers.append(po_num)
+    for record in records:
+        record.linked_dpr_supplier_po = ', '.join(supplier_po_by_dpr.get(record.linked_dpr.id, [])) if record.linked_dpr else ''
+
     return render(request, 'email_classifier/dashboard.html', {
-        'records': records[:100],
+        'records': records,
         'counts': counts,
         'selected_category': selected_category,
         'total_emails_count': total_emails_count,
@@ -122,6 +216,13 @@ def dashboard(request):
         'date_filter': date_filter,
         'start_date': start_date,
         'end_date': end_date,
+        'sub_category': sub_category,
+        'vp_tag': vp_tag,
+        'vp_counts': vp_counts,
+        'tab': tab,
+        'qr_all_count': qr_all_count,
+        'qr_priority_count': qr_priority_count,
+        'qr_focus_count': qr_focus_count,
     })
 
 
@@ -152,9 +253,16 @@ def sync_inbox(request):
             BATCH_SIZE = 50
             is_initial_import = (EmailRecord.objects.count() == 0)
 
+            latest_email = EmailRecord.objects.order_by('-received_at').first()
+            if latest_email and latest_email.received_at:
+                days_since = (timezone.now() - latest_email.received_at).days + 3
+                since_days = max(7, min(days_since, 120))
+            else:
+                since_days = 120
+
             while True:
                 try:
-                    messages_list, inbox_total = fetch_all_messages(offset=offset, limit=BATCH_SIZE)
+                    messages_list, inbox_total = fetch_all_messages(offset=offset, limit=BATCH_SIZE, since_days=since_days)
                 except Exception:
                     break
 
@@ -203,7 +311,7 @@ def sync_inbox(request):
             rfq_synced = 0
             try:
                 from accounts.email_services import sync_rfq_inbox
-                rfq_synced, rfq_err = sync_rfq_inbox(rfq=None)
+                rfq_synced, rfq_err = sync_rfq_inbox(rfq=None, since_days=since_days)
             except Exception:
                 pass
 
@@ -241,16 +349,46 @@ def classify_email(request):
 def review_email(request, record_id):
     record = get_object_or_404(EmailRecord, pk=record_id)
     if request.method == 'POST':
+        sub_cat = (request.POST.get('quotation_sub_category') or '').strip()
+        if sub_cat not in EmailRecord.QuotationSubCategory.values:
+            sub_cat = ''
+        vp_tag_val = (request.POST.get('vendor_price_tag') or '').strip()
+        if vp_tag_val not in EmailRecord.VendorPriceTag.values:
+            vp_tag_val = ''
+
+        if getattr(request.user, 'role', '') == 'APP_ENGINEER':
+            if record.displayed_category == EmailRecord.Category.QUOTATION_REQUEST:
+                record.quotation_sub_category = sub_cat
+                record.vendor_price_tag = vp_tag_val
+                record.save(update_fields=['quotation_sub_category', 'vendor_price_tag'])
+                record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
+                messages.success(request, 'Sub category updated successfully.')
+            elif record.displayed_category == EmailRecord.Category.VENDOR_PRICE:
+                record.vendor_price_tag = vp_tag_val
+                record.save(update_fields=['vendor_price_tag'])
+                messages.success(request, 'Vendor price tag updated successfully.')
+            else:
+                messages.error(request, 'Sub category can only be updated for Quotation Request or Vendor Price emails.')
+            redirect_url = request.META.get('HTTP_REFERER') or reverse('email_classifier:dashboard')
+            return redirect(redirect_url)
+
         final_cat = request.POST.get('final_category')
+
         if final_cat in EmailRecord.Category.values:
             record.final_category = final_cat
             record.reviewed = True
-            record.save(update_fields=['final_category', 'reviewed'])
+            record.quotation_sub_category = sub_cat if final_cat == EmailRecord.Category.QUOTATION_REQUEST else ''
+            record.vendor_price_tag = vp_tag_val if final_cat in (EmailRecord.Category.VENDOR_PRICE, EmailRecord.Category.QUOTATION_REQUEST) else ''
+            record.save(update_fields=['final_category', 'reviewed', 'quotation_sub_category', 'vendor_price_tag'])
+            record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
             messages.success(request, f'Category updated to {record.get_final_category_display()}.')
         elif final_cat == '':
             record.final_category = ''
             record.reviewed = False
-            record.save(update_fields=['final_category', 'reviewed'])
+            record.quotation_sub_category = sub_cat if record.ai_category == EmailRecord.Category.QUOTATION_REQUEST else ''
+            record.vendor_price_tag = vp_tag_val if record.ai_category in (EmailRecord.Category.VENDOR_PRICE, EmailRecord.Category.QUOTATION_REQUEST) else ''
+            record.save(update_fields=['final_category', 'reviewed', 'quotation_sub_category', 'vendor_price_tag'])
+            record.rfqs.update(quotation_sub_category=record.quotation_sub_category)
             messages.success(request, 'Category reset to AI default.')
         else:
             form = ReviewForm(request.POST, instance=record)
@@ -1169,7 +1307,7 @@ def add_rfq_from_email(request, record_id):
             'email': sender_email if not any(sender_email.endswith('@' + d) for d in INTERNAL_DOMAINS) else '',
             'phone_number': extracted_phone or '',
             'region': ext_region or '',
-            'state_code': '33' if ext_region in ('Chennai', 'Hosur') else '',
+            'state_code': '33' if ext_region in ('Chennai', 'Hosur', 'Coimbatore') else '',
             'from_email_id': record.id,
             'mail_date_param': mail_date_str,
             'enquiry_details_param': record.subject,
@@ -1212,6 +1350,261 @@ def add_rfq_from_email(request, record_id):
             })
 
         # Non-AJAX fallback: redirect to customer details page (original behaviour)
+        messages.info(request, f'New customer "{cust_name_final}" detected. Please complete customer master details to proceed to Add RFQ.')
+        return redirect(add_cust_redirect)
+
+
+@login_required
+def add_rfq_from_multiple_emails(request):
+    """
+    Handles creating an RFQ from multiple emails with the SAME sender address.
+    Combines extracted products, enquiry details, and links all selected emails.
+    """
+    from urllib.parse import urlencode
+    from django.urls import reverse
+    from email.utils import parseaddr
+    import re
+    from customers.models import Customer
+    from django.utils import timezone
+    import json
+
+    ids_raw = request.GET.get('record_ids') or request.POST.get('record_ids') or ''
+    # support comma separated or list
+    if isinstance(ids_raw, str):
+        id_list = [int(x.strip()) for x in ids_raw.split(',') if x.strip().isdigit()]
+    elif isinstance(ids_raw, list):
+        id_list = [int(x) for x in ids_raw if str(x).isdigit()]
+    else:
+        id_list = []
+
+    if not id_list:
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            from django.http import JsonResponse
+            return JsonResponse({'status': 'error', 'message': 'No emails selected.'}, status=400)
+        messages.error(request, 'No emails selected.')
+        return redirect('email_classifier:dashboard')
+
+    records = list(EmailRecord.objects.filter(pk__in=id_list).order_by('received_at'))
+    if not records:
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            from django.http import JsonResponse
+            return JsonResponse({'status': 'error', 'message': 'Selected emails not found.'}, status=404)
+        messages.error(request, 'Selected emails not found.')
+        return redirect('email_classifier:dashboard')
+
+    # Verify that all selected emails have the exact same sender email
+    sender_emails = {r.sender_email for r in records if r.sender_email}
+    if len(sender_emails) > 1:
+        msg = "All selected emails must be from the same sender address."
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            from django.http import JsonResponse
+            return JsonResponse({'status': 'error', 'message': msg}, status=400)
+        messages.error(request, msg)
+        return redirect('email_classifier:dashboard')
+
+    primary_record = records[-1]  # most recent record for date/customer resolution
+    first_record = records[0]
+
+    sender_raw = primary_record.sender or ''
+    sender_name, sender_email = parseaddr(sender_raw)
+    sender_email = sender_email.strip().lower()
+    clean_sname = _clean_sender_name(sender_name)
+
+    # Aggregate extracted info across all records
+    combined_body = "\n\n".join(r.body or '' for r in records)
+    combined_subject = " / ".join(dict.fromkeys(r.subject.strip() for r in records if r.subject))
+
+    ext_person_name = _extract_person_name(combined_body)
+    ext_company_name, ext_region, is_domain_fb = _extract_company_and_region(combined_body, combined_subject, sender_name, sender_email)
+
+    if ext_company_name and not is_domain_fb:
+        target_cust_name = ext_company_name
+    elif clean_sname and clean_sname.lower() not in GENERIC_SENDER_WORDS:
+        target_cust_name = clean_sname
+    elif ext_person_name:
+        target_cust_name = ext_person_name
+    elif ext_company_name:
+        target_cust_name = ext_company_name
+    else:
+        target_cust_name = ''
+
+    if target_cust_name:
+        clean_target = re.sub(r'[\-\s]*\b\d{7,12}\b', '', target_cust_name).strip(' -_')
+        clean_target = re.sub(r'^\d+[\s\-_]+', '', clean_target).strip(' -_')
+        clean_target = re.sub(r'[\s\-_]+\d+$', '', clean_target).strip(' -_')
+        if clean_target:
+            target_cust_name = clean_target
+
+    customer = None
+    if sender_email and not any(sender_email.endswith('@' + d) for d in INTERNAL_DOMAINS):
+        customer = Customer.objects.filter(email__icontains=sender_email).first()
+
+    if not customer and target_cust_name:
+        customer = Customer.objects.filter(customer_name__iexact=target_cust_name).first()
+
+    if not customer and ext_company_name:
+        customer = Customer.objects.filter(customer_name__iexact=ext_company_name).first()
+
+    if not customer and clean_sname:
+        customer = Customer.objects.filter(customer_name__iexact=clean_sname).first()
+
+    if not customer and target_cust_name and len(target_cust_name) >= 4:
+        if target_cust_name.lower() not in GENERIC_COMPANY_WORDS and target_cust_name.lower() not in GENERIC_SENDER_WORDS:
+            customer = Customer.objects.filter(customer_name__icontains=target_cust_name).first()
+
+    if not customer and ext_company_name and len(ext_company_name) >= 4:
+        if ext_company_name.lower() not in GENERIC_COMPANY_WORDS:
+            customer = Customer.objects.filter(customer_name__icontains=ext_company_name).first()
+
+    if not customer and target_cust_name:
+        words = [w for w in target_cust_name.split() if len(w) >= 3 and w.lower() not in GENERIC_COMPANY_WORDS and w.lower() not in GENERIC_SENDER_WORDS]
+        if len(words) >= 2:
+            sig_phrase = ' '.join(words[:2])
+            customer = Customer.objects.filter(customer_name__icontains=sig_phrase).first()
+
+    phone_match = re.search(r'\b[6-9]\d{9}\b', f"{combined_subject} {combined_body}")
+    extracted_phone = phone_match.group(0) if phone_match else ''
+
+    # Extract and merge all products across all selected emails
+    all_extracted_products = []
+    for r in records:
+        r_prods = _extract_all_products(r.subject, r.body)
+        if r_prods:
+            all_extracted_products.extend(r_prods)
+        else:
+            p_name = _extract_product_name(r.subject, r.body)
+            p_type = _extract_product_type(p_name, r.body)
+            p_qty, p_unit = _extract_qty_and_unit(r.body)
+            p_remarks = _extract_product_remarks(r.body)
+            p_specs = _extract_product_specifications(p_name, p_type, r.subject, r.body, r.subject)
+            all_extracted_products.append({
+                'product_name': p_name,
+                'product_type': p_type,
+                'quantity': p_qty,
+                'unit': p_unit,
+                'rate': '',
+                'remarks': p_remarks,
+                'product_specifications': p_specs,
+            })
+
+    # Group / de-duplicate products if identical
+    all_extracted_products = _group_duplicate_products(all_extracted_products)
+    products_json = json.dumps(all_extracted_products) if all_extracted_products else ''
+
+    # First product fallback for single-product fields
+    first_prod = all_extracted_products[0] if all_extracted_products else {}
+    clean_product_name = first_prod.get('product_name') or _extract_product_name(combined_subject, combined_body)
+    product_type = first_prod.get('product_type') or _extract_product_type(clean_product_name, combined_body)
+    qty = first_prod.get('quantity') or 1
+    unit = first_prod.get('unit') or 'Nos'
+    product_remarks = first_prod.get('remarks') or ''
+    single_specs = first_prod.get('product_specifications') or {}
+    single_specs_json = json.dumps(single_specs) if single_specs else ''
+
+    mail_date_str = primary_record.received_at.strftime('%Y-%m-%d') if primary_record.received_at else timezone.localdate().strftime('%Y-%m-%d')
+    from_email_id_str = ','.join(str(r.id) for r in records)
+
+    if customer:
+        if ext_region and not customer.region:
+            customer.region = ext_region
+            customer.save(update_fields=['region'])
+
+        url = reverse('rfq_details')
+        params_dict = {
+            'add_rfq': '1',
+            'from_email_id': from_email_id_str,
+            'customer_id': customer.id,
+            'mail_date': mail_date_str,
+            'enquiry_details': combined_subject,
+            'region': customer.region or ext_region or '',
+            'product_name': clean_product_name,
+            'product_type': product_type,
+            'quantity': qty,
+            'unit': unit,
+            'product_remarks': product_remarks,
+            'product_specifications': single_specs_json,
+        }
+        if products_json:
+            request.session['email_prefill_products_json'] = products_json
+            request.session[f'email_products_{from_email_id_str}'] = products_json
+            for r in records:
+                request.session[f'email_products_{r.id}'] = products_json
+            if len(products_json) < 1800:
+                params_dict['products_json'] = products_json
+        else:
+            request.session.pop('email_prefill_products_json', None)
+            request.session.pop(f'email_products_{from_email_id_str}', None)
+
+        rfq_url = f"{url}?{urlencode(params_dict)}"
+
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            from django.http import JsonResponse
+            return JsonResponse({'status': 'found', 'redirect_url': rfq_url})
+
+        return redirect(rfq_url)
+    else:
+        cust_name_final = ext_company_name or target_cust_name or clean_sname or 'New Customer'
+        cust_name_final = re.sub(r'[\-\s]*\b\d{7,12}\b', '', cust_name_final).strip(' -_')
+        cust_name_final = re.sub(r'^\d+[\s\-_]+', '', cust_name_final).strip(' -_')
+        cust_name_final = re.sub(r'[\s\-_]+\d+$', '', cust_name_final).strip(' -_')
+
+        if products_json:
+            request.session['email_prefill_products_json'] = products_json
+            request.session[f'email_products_{from_email_id_str}'] = products_json
+            for r in records:
+                request.session[f'email_products_{r.id}'] = products_json
+        else:
+            request.session.pop('email_prefill_products_json', None)
+            request.session.pop(f'email_products_{from_email_id_str}', None)
+
+        # Build Add Customer URL
+        add_cust_url = reverse('customer_details')
+        cust_params = {
+            'customer_name': cust_name_final or 'New Customer',
+            'email': sender_email if not any(sender_email.endswith('@' + d) for d in INTERNAL_DOMAINS) else '',
+            'phone_number': extracted_phone or '',
+            'region': ext_region or '',
+            'state_code': '33' if ext_region in ('Chennai', 'Hosur', 'Coimbatore') else '',
+            'from_email_id': from_email_id_str,
+            'mail_date_param': mail_date_str,
+            'enquiry_details_param': combined_subject,
+            'product_name_param': clean_product_name,
+            'product_type_param': product_type,
+            'quantity_param': qty,
+            'unit_param': unit,
+            'product_remarks_param': product_remarks,
+            'product_specifications_param': single_specs_json,
+        }
+        add_cust_redirect = f"{add_cust_url}?{urlencode(cust_params)}"
+
+        # Build Skip-to-Add-RFQ URL
+        rfq_url = reverse('rfq_details')
+        rfq_params = {
+            'add_rfq': '1',
+            'from_email_id': from_email_id_str,
+            'mail_date': mail_date_str,
+            'enquiry_details': combined_subject,
+            'region': ext_region or '',
+            'product_name': clean_product_name,
+            'product_type': product_type,
+            'quantity': qty,
+            'unit': unit,
+            'product_remarks': product_remarks,
+            'product_specifications': single_specs_json,
+        }
+        if products_json and len(products_json) < 1800:
+            rfq_params['products_json'] = products_json
+        skip_rfq_redirect = f"{rfq_url}?{urlencode(rfq_params)}"
+
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            from django.http import JsonResponse
+            return JsonResponse({
+                'status': 'new_customer',
+                'customer_name': cust_name_final or 'New Customer',
+                'add_customer_url': add_cust_redirect,
+                'skip_rfq_url': skip_rfq_redirect,
+            })
+
         messages.info(request, f'New customer "{cust_name_final}" detected. Please complete customer master details to proceed to Add RFQ.')
         return redirect(add_cust_redirect)
 
@@ -1336,7 +1729,7 @@ def add_po_from_email(request, record_id):
             email=sender_email if not any(sender_email.endswith('@' + d) for d in INTERNAL_DOMAINS) else None,
             phone_number=extracted_phone or None,
             region=ext_region or None,
-            state_code='33' if ext_region in ('Chennai', 'Hosur') else None,
+            state_code='33' if ext_region in ('Chennai', 'Hosur', 'Coimbatore') else None,
             is_sez='No',
         )
 
@@ -1433,10 +1826,21 @@ def add_po_from_email(request, record_id):
 
 @login_required
 def download_email_attachment(request, record_id):
-    """Download an email attachment directly on-demand from IMAP."""
+    """Download an email attachment directly on-demand from IMAP.
+
+    Optimised to avoid full-mailbox RFC822 scans:
+    1. Connect with a 20-second socket timeout so a slow server never hangs the
+       Gunicorn worker indefinitely.
+    2. Try to locate the email by IMAP UID first (fastest path).
+    3. Fall back to a SUBJECT search and fetch only BODY.PEEK[HEADER] for each
+       candidate before downloading the full body of the matched message.
+    4. The fallback ALL-search is capped at 20 messages (not 100) and also uses
+       a header-first check so we only pull RFC822 for the right message.
+    """
     import email
     import imaplib
     import mimetypes
+    import socket
     from django.conf import settings
     from django.http import HttpResponse, Http404
     from .services.imap_reader import _decode
@@ -1448,15 +1852,81 @@ def download_email_attachment(request, record_id):
 
     required = (settings.EMAIL_IMAP_HOST, settings.EMAIL_IMAP_USERNAME, settings.EMAIL_IMAP_PASSWORD)
     if not all(required):
-        raise Http404("IMAP settings are not configured.")
+        try:
+            from accounts.email_config_utils import load_email_settings_to_runtime
+            load_email_settings_to_runtime()
+            required = (settings.EMAIL_IMAP_HOST, settings.EMAIL_IMAP_USERNAME, settings.EMAIL_IMAP_PASSWORD)
+        except Exception:
+            pass
+    if not all(required):
+        raise Http404("IMAP settings are not configured. Please configure in Email Settings.")
 
+    # --- helper: build & return the Django response from an already-fetched msg ---
+    def _response_from_msg(msg):
+        parts_to_check = msg.walk() if msg.is_multipart() else [msg]
+        for part in parts_to_check:
+            fn = part.get_filename() or part.get_param('name')
+            if fn:
+                decoded_fn = ' '.join(_decode(fn).split())
+                if target_filename.lower() in decoded_fn.lower() or decoded_fn.lower() in target_filename.lower():
+                    file_bytes = part.get_payload(decode=True)
+                    if file_bytes:
+                        guessed_type, _ = mimetypes.guess_type(target_filename)
+                        raw_ctype = part.get_content_type()
+                        if guessed_type:
+                            content_type = guessed_type
+                        elif raw_ctype and raw_ctype.lower() != 'application/octet-stream':
+                            content_type = raw_ctype
+                        else:
+                            content_type = 'application/octet-stream'
+
+                        resp = HttpResponse(file_bytes, content_type=content_type)
+                        safe_fn = target_filename.replace('"', '').replace('\r', '').replace('\n', '')
+                        disposition = 'attachment' if request.GET.get('download') == '1' else 'inline'
+                        resp['Content-Disposition'] = f'{disposition}; filename="{safe_fn}"'
+                        return resp
+        return None
+
+    # --- helper: fetch full RFC822 for a single seq-num and try to match ---
+    def _fetch_and_match(client, num):
+        try:
+            st, data = client.fetch(num, '(RFC822)')
+            if st == 'OK' and data and data[0] and isinstance(data[0], tuple):
+                msg = email.message_from_bytes(data[0][1])
+                return _response_from_msg(msg)
+        except Exception:
+            pass
+        return None
+
+    # Use a 20-second socket timeout so a slow IMAP server never hangs the
+    # Gunicorn worker long enough to trigger a 500.
     client = imaplib.IMAP4_SSL(settings.EMAIL_IMAP_HOST, settings.EMAIL_IMAP_PORT)
+    client.sock.settimeout(20)
     try:
         client.login(settings.EMAIL_IMAP_USERNAME, settings.EMAIL_IMAP_PASSWORD)
         status, _ = client.select(settings.EMAIL_IMAP_MAILBOX, readonly=True)
         if status != 'OK':
             raise Http404("Cannot open mailbox.")
 
+        # ------------------------------------------------------------------
+        # PATH 1: Exact UID search (fastest – single fetch)
+        # ------------------------------------------------------------------
+        imap_uid = (record.imap_uid or '').strip()
+        if imap_uid:
+            try:
+                st_uid, res_uid = client.search(None, f'(HEADER Message-ID "{imap_uid}")')
+                if st_uid == 'OK' and res_uid and res_uid[0]:
+                    nums = res_uid[0].split()
+                    if nums:
+                        resp = _fetch_and_match(client, nums[-1])
+                        if resp:
+                            return resp
+            except Exception:
+                pass
+
+        # ------------------------------------------------------------------
+        # PATH 2: Subject search – header-peek first, full fetch only on match
+        # ------------------------------------------------------------------
         msg_nums = []
         if record.subject:
             clean_subj = ''.join(c for c in record.subject[:35] if c.isalnum() or c == ' ').strip()
@@ -1468,32 +1938,38 @@ def download_email_attachment(request, record_id):
                 except Exception:
                     pass
 
-        if not msg_nums:
-            status, result = client.search(None, 'ALL')
-            if status == 'OK' and result and result[0]:
-                msg_nums = list(reversed(result[0].split()))[:100]
-
         for num in msg_nums:
-            st, data = client.fetch(num, '(RFC822)')
-            if st == 'OK' and data and data[0] and isinstance(data[0], tuple):
-                msg = email.message_from_bytes(data[0][1])
-                msg_id = _decode(msg.get('Message-ID'))
-                subj = _decode(msg.get('Subject'))
+            # Peek at headers only first to verify subject match cheaply
+            try:
+                st_h, h_data = client.fetch(num, '(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])')
+                if st_h == 'OK' and h_data and isinstance(h_data[0], tuple):
+                    hdr_msg = email.message_from_bytes(h_data[0][1])
+                    hdr_subj = _decode(hdr_msg.get('Subject', ''))
+                    hdr_mid = _decode(hdr_msg.get('Message-ID', ''))
+                    match = (
+                        (imap_uid and imap_uid in (hdr_mid, hdr_subj))
+                        or (record.subject and record.subject.strip() == hdr_subj.strip())
+                    )
+                    if not match:
+                        continue
+            except Exception:
+                pass  # on any peek failure just fall through to full fetch
 
-                if (record.imap_uid and record.imap_uid in (msg_id, subj)) or (record.subject and record.subject.strip() == subj.strip()) or len(msg_nums) <= 5:
-                    if msg.is_multipart():
-                        for part in msg.walk():
-                            fn = part.get_filename()
-                            if fn:
-                                decoded_fn = ' '.join(_decode(fn).split())
-                                if target_filename.lower() in decoded_fn.lower() or decoded_fn.lower() in target_filename.lower():
-                                    file_bytes = part.get_payload(decode=True)
-                                    if file_bytes:
-                                        content_type = part.get_content_type() or mimetypes.guess_type(target_filename)[0] or 'application/octet-stream'
-                                        response = HttpResponse(file_bytes, content_type=content_type)
-                                        safe_fn = target_filename.replace('"', '').replace('\r', '').replace('\n', '')
-                                        response['Content-Disposition'] = f'attachment; filename="{safe_fn}"'
-                                        return response
+            resp = _fetch_and_match(client, num)
+            if resp:
+                return resp
+
+        # ------------------------------------------------------------------
+        # PATH 3: Last-resort ALL scan – cap at 20, header-peek first
+        # ------------------------------------------------------------------
+        if not msg_nums:
+            st_all, res_all = client.search(None, 'ALL')
+            if st_all == 'OK' and res_all and res_all[0]:
+                all_nums = list(reversed(res_all[0].split()))[:20]
+                for num in all_nums:
+                    resp = _fetch_and_match(client, num)
+                    if resp:
+                        return resp
 
         raise Http404(f"Attachment '{target_filename}' could not be retrieved from mailbox.")
     finally:
@@ -1504,3 +1980,26 @@ def download_email_attachment(request, record_id):
 
 
 
+
+@login_required
+def live_status(request):
+    raw_ids = request.GET.get('ids', '')
+    id_list = []
+    for part in raw_ids.split(','):
+        part = part.strip()
+        if part.isdigit():
+            id_list.append(int(part))
+            if len(id_list) >= 200:
+                break
+
+    if not id_list:
+        return JsonResponse({'records': {}})
+
+    records = EmailRecord.objects.filter(id__in=id_list)
+    data = {}
+    for rec in records:
+        data[str(rec.id)] = {
+            'displayed_category': rec.displayed_category,
+            'quotation_sub_category': rec.quotation_sub_category or '',
+        }
+    return JsonResponse({'records': data})

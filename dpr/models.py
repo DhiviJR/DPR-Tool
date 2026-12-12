@@ -20,6 +20,15 @@ class DPR(models.Model):
 
     customer = models.ForeignKey(Customer, on_delete=models.CASCADE)
 
+    source_email = models.ForeignKey(
+        'email_classifier.EmailRecord',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='dprs',
+        help_text="Original email record from which this DPR was created"
+    )
+
     enquiry_attachment = models.FileField(
         upload_to='enquiry_files/',
         blank=True,
@@ -87,15 +96,15 @@ class DPR(models.Model):
     def save(self, *args, **kwargs):
 
         if not self.serial_number:
-
+            import re
             year = datetime.now().year
-
-            last_record = DPR.objects.order_by('-id').first()
-
-            if last_record:
-                next_id = last_record.id + 1
-            else:
-                next_id = 1
+            # Starting sequence for DPR is configured to start from DPR-2026-0001 and follow the order
+            max_dpr_seq = 0
+            for sn in DPR.objects.values_list('serial_number', flat=True):
+                m = re.match(r'^DPR-\d+-(\d+)$', sn or '')
+                if m:
+                    max_dpr_seq = max(max_dpr_seq, int(m.group(1)))
+            next_id = max_dpr_seq + 1
 
             self.serial_number = f"DPR-{year}-{next_id:04d}"
 
@@ -104,3 +113,28 @@ class DPR(models.Model):
     def __str__(self):
 
         return self.serial_number
+
+
+class DPRBunchDocument(models.Model):
+    DOC_TYPES = [
+        ('rfq_screenshot', 'RFQ Screenshots'),
+        ('quotation', 'Quotation'),
+        ('customer_po', 'Customer PO'),
+        ('vendor_price', 'Vendor Price Details'),
+        ('drawing', 'Drawing'),
+    ]
+
+    dpr = models.ForeignKey(DPR, on_delete=models.CASCADE, related_name='bunch_documents')
+    doc_type = models.CharField(max_length=50, choices=DOC_TYPES, db_index=True)
+    file = models.FileField(upload_to='dpr_bunch_files/')
+    file_name = models.CharField(max_length=255, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    def save(self, *args, **kwargs):
+        if not self.file_name and self.file:
+            from pathlib import PurePath
+            self.file_name = PurePath(self.file.name).name
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.dpr.serial_number} - {self.get_doc_type_display()} - {self.file_name}"
