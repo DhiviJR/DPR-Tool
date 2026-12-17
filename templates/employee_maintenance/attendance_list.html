@@ -8,7 +8,7 @@
 <div class="card shadow-sm"><div class="card-body border-bottom"><form method="get" class="row g-2 align-items-end">
     <div class="col-sm-4 col-md-3"><label class="form-label" for="attendanceDate">Work date</label><input class="form-control" type="date" id="attendanceDate" name="date" value="{{ selected_date|date:'Y-m-d' }}"></div>
     <div class="col-sm-5 col-md-4"><label class="form-label" for="attendanceSearch">Employee</label><input class="form-control" id="attendanceSearch" name="q" value="{{ query }}" placeholder="Name or employee ID"></div>
-    <div class="col-sm-3 d-flex gap-2"><button class="btn btn-primary">Filter</button><a class="btn btn-outline-secondary" href="{% url 'attendance_list' %}">Today</a></div>
+    <div class="col-sm-5 d-flex flex-wrap gap-2"><button class="btn btn-primary">Filter</button><a class="btn btn-outline-secondary" href="{% url 'attendance_list' %}">Today</a><a class="btn btn-success" href="{% url 'attendance_summary' %}?month={{ selected_date|date:'Y-m' }}"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Attendance summary</a></div>
 </form></div>
 <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead class="table-light"><tr><th>Employee</th><th>Work date</th><th>Punch in</th><th>Punch out</th><th>Hours</th><th>Status</th></tr></thead><tbody>
     {% for record in attendance_records %}<tr>

@@ -1,9 +1,12 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
+
+from .storage import PrivateEmployeeProofStorage
 
 
 class Employee(models.Model):
@@ -18,7 +21,21 @@ class Employee(models.Model):
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100, blank=True)
     email = models.EmailField(blank=True)
-    phone = models.CharField(max_length=30, blank=True)
+    BLOOD_GROUPS = [
+        ('A+', 'A+'), ('A-', 'A-'), ('B+', 'B+'), ('B-', 'B-'),
+        ('AB+', 'AB+'), ('AB-', 'AB-'), ('O+', 'O+'), ('O-', 'O-'),
+    ]
+
+    phone = models.CharField(
+        max_length=30,
+        blank=True,
+        validators=[RegexValidator(r'^[0-9]{10}$', 'Enter exactly 10 digits.')],
+    )
+    blood_group = models.CharField(max_length=3, choices=BLOOD_GROUPS, blank=True)
+    government_proof_image = models.ImageField(
+        upload_to='employee_government_proofs/',
+        storage=PrivateEmployeeProofStorage(), blank=True, null=True,
+    )
     department = models.CharField(max_length=100, blank=True)
     designation = models.CharField(max_length=100, blank=True)
     employment_type = models.CharField(max_length=20, choices=EMPLOYMENT_TYPES, default='FULL_TIME')
@@ -81,11 +98,80 @@ class Employee(models.Model):
             raise ValidationError({'user': 'Only an account with the EMPLOYEE role can be linked here.'})
 
 
+class EmployeeExperience(models.Model):
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='experiences')
+    company_name = models.CharField(max_length=200)
+    designation = models.CharField(max_length=150, blank=True)
+    years_worked = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    responsibilities = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-end_date', '-start_date', 'company_name']
+
+    def __str__(self):
+        return f'{self.company_name} - {self.employee.full_name}'
+
+    def clean(self):
+        super().clean()
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({'end_date': 'End date cannot be before start date.'})
+        if self.years_worked is not None and self.years_worked < 0:
+            raise ValidationError({'years_worked': 'Years worked cannot be negative.'})
+
+
+class EmployeeEducation(models.Model):
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='education_records')
+    course = models.CharField(max_length=200)
+    institution = models.CharField(max_length=200, blank=True)
+    start_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    end_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    year_of_passing = models.PositiveSmallIntegerField(null=True, blank=True)
+    marks = models.CharField(max_length=30, blank=True)
+
+    class Meta:
+        ordering = ['-year_of_passing', '-end_year', 'course']
+
+    def __str__(self):
+        return f'{self.course} - {self.employee.full_name}'
+
+    def clean(self):
+        super().clean()
+        if self.start_year and self.end_year and self.end_year < self.start_year:
+            raise ValidationError({'end_year': 'End year cannot be before start year.'})
+
+
+class EmployeeBankDetails(models.Model):
+    employee = models.OneToOneField(Employee, on_delete=models.CASCADE, related_name='bank_details')
+    account_holder_name = models.CharField(max_length=200, blank=True)
+    account_number = models.CharField(max_length=50, blank=True)
+    bank_name = models.CharField(max_length=150, blank=True)
+    ifsc_code = models.CharField(max_length=20, blank=True)
+    cif_number = models.CharField(max_length=50, blank=True)
+    branch_name = models.CharField(max_length=150, blank=True)
+
+    def __str__(self):
+        return f'Bank details - {self.employee.full_name}'
+
+
+class Holiday(models.Model):
+    day = models.DateField(unique=True)
+    name = models.CharField(max_length=160)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['day']
+
+    def __str__(self):
+        return f'{self.day} - {self.name}'
+
+
 class LeaveRecord(models.Model):
     LEAVE_TYPES = [
-        ('ANNUAL', 'Annual leave'),
-        ('SICK', 'Sick leave'),
-        ('CASUAL', 'Casual leave'),
+        ('ANNUAL', 'Privilege leave (PL)'),
+        ('SICK', 'Sick leave (SL)'),
+        ('CASUAL', 'Casual leave (CL)'),
         ('UNPAID', 'Unpaid leave'),
         ('OTHER', 'Other'),
     ]
@@ -116,12 +202,14 @@ class LeaveRecord(models.Model):
 
     @property
     def leave_days(self):
-        """Weekdays inclusive; public holidays are not deducted."""
+        """Weekdays inclusive, excluding uploaded company holidays."""
         if not self.start_date or not self.end_date or self.end_date < self.start_date:
             return 0
+        holidays = set(Holiday.objects.filter(day__range=(self.start_date, self.end_date)).values_list('day', flat=True))
         return sum(
             1 for day_number in range((self.end_date - self.start_date).days + 1)
             if (self.start_date.weekday() + day_number) % 7 < 5
+            and self.start_date + timedelta(days=day_number) not in holidays
         )
 
     def clean(self):
@@ -169,3 +257,28 @@ class AttendanceRecord(models.Model):
         super().clean()
         if self.punched_out_at and self.punched_in_at and self.punched_out_at < self.punched_in_at:
             raise ValidationError({'punched_out_at': 'Punch-out time cannot be earlier than punch-in.'})
+
+
+class AttendanceRegularizationRequest(models.Model):
+    STATUSES = [
+        ('PENDING', 'Pending'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+    ]
+
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='regularization_requests')
+    work_date = models.DateField()
+    punched_in_time = models.TimeField()
+    punched_out_time = models.TimeField()
+    reason = models.CharField(max_length=500, blank=True)
+    status = models.CharField(max_length=20, choices=STATUSES, default='PENDING')
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='attendance_regularization_requests')
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='reviewed_attendance_regularizations')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-work_date', '-created_at']
+
+    def __str__(self):
+        return f'{self.employee} - regularization for {self.work_date}'

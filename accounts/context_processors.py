@@ -12,6 +12,10 @@ def rbac_context(request):
             'is_employee': False,
             'is_app_engineer': False,
             'is_business_developer': False,
+            'employee_portal': None,
+            'employee_open_attendance': None,
+            'employee_today_attendance': None,
+            'employee_last_attendance': None,
             'can_view_rfq': False,
             'can_view_customer_order': False,
             'can_view_dpr': False,
@@ -32,6 +36,29 @@ def rbac_context(request):
     is_employee = (role == 'EMPLOYEE')
     is_app_engineer = (role == 'APP_ENGINEER')
 
+    employee_portal = None
+    employee_open_attendance = None
+    employee_today_attendance = None
+    employee_last_attendance = None
+    if is_employee:
+        from django.utils import timezone
+        from employee_maintenance.models import Employee
+        try:
+            employee_portal = request.user.employee_record
+            if employee_portal.is_active:
+                today = timezone.localdate()
+                employee_last_attendance = employee_portal.attendance_records.order_by(
+                    '-work_date', '-punched_in_at'
+                ).first()
+                employee_open_attendance = employee_portal.attendance_records.filter(
+                    punched_out_at__isnull=True
+                ).order_by('-punched_in_at').first()
+                employee_today_attendance = employee_portal.attendance_records.filter(
+                    work_date=today
+                ).first()
+        except Employee.DoesNotExist:
+            pass
+
     return {
         'user_role': role,
         'is_admin': is_admin,
@@ -41,6 +68,10 @@ def rbac_context(request):
         'is_accounts': is_accounts,
         'is_employee': is_employee,
         'is_app_engineer': is_app_engineer,
+        'employee_portal': employee_portal,
+        'employee_open_attendance': employee_open_attendance,
+        'employee_today_attendance': employee_today_attendance,
+        'employee_last_attendance': employee_last_attendance,
         'can_view_rfq': is_admin or is_sales or is_app_engineer,
         'can_view_customer_order': is_admin or is_purchase,
         'can_view_dpr': is_admin or is_purchase or is_app_engineer,
