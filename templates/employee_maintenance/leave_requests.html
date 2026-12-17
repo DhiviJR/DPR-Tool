@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}Leave Requests to Review | DPR System{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div><a href="{% url 'employee_list' %}" class="text-decoration-none"><i class="bi bi-arrow-left me-1"></i>Employee Maintenance</a><h1 class="h3 mt-2 mb-1">Leave requests to review</h1></div>
+    <span class="badge text-bg-warning fs-6">{{ pending_count }} pending</span>
+</div>
+{% if messages %}{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show">{{ message }}<button class="btn-close" data-bs-dismiss="alert"></button></div>{% endfor %}{% endif %}
+<div class="card shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <thead class="table-light"><tr><th>Employee</th><th>Leave type</th><th>Dates</th><th>Days</th><th>Reason</th><th class="text-end">Decision</th></tr></thead>
+    <tbody>
+    {% for leave in pending_requests %}<tr>
+        <td><a class="fw-semibold text-decoration-none" href="{% url 'employee_detail' leave.employee_id %}">{{ leave.employee.full_name }}</a><div class="small text-muted">{{ leave.employee.employee_code }}{% if leave.employee.department %} · {{ leave.employee.department }}{% endif %}</div></td>
+        <td>{{ leave.get_leave_type_display }}</td>
+        <td>{{ leave.start_date|date:'d M Y' }}{% if leave.end_date != leave.start_date %}<span class="text-muted"> to </span>{{ leave.end_date|date:'d M Y' }}{% endif %}</td>
+        <td>{{ leave.leave_days }} weekday{{ leave.leave_days|pluralize }}</td>
+        <td>{{ leave.reason|default:'—' }}</td>
+        <td><div class="d-flex justify-content-end gap-2">
+            <form method="post" action="{% url 'leave_review' leave.pk 'approve' %}">{% csrf_token %}<input type="hidden" name="return_to" value="queue"><button class="btn btn-sm btn-success"><i class="bi bi-check-lg me-1"></i>Approve</button></form>
+            <form method="post" action="{% url 'leave_review' leave.pk 'reject' %}">{% csrf_token %}<input type="hidden" name="return_to" value="queue"><button class="btn btn-sm btn-outline-danger"><i class="bi bi-x-lg me-1"></i>Reject</button></form>
+        </div></td>
+    </tr>{% empty %}<tr><td colspan="6" class="text-center py-5"><i class="bi bi-check2-circle display-6 text-success"></i><div class="fw-semibold mt-2">You’re all caught up</div><div class="small text-muted">There are no pending leave requests to review.</div></td></tr>{% endfor %}
+    </tbody>
+</table></div></div>
+{% endblock %}

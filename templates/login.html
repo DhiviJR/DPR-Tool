@@ -21,9 +21,10 @@
                         </div>
                     {% endif %}
 
+                    <input type="hidden" name="login_type" value="{{ login_type }}">
                     <div class="mb-3">
-                        <label class="form-label">Username</label>
-                        <input type="text" name="username" class="form-control" value="{{ username|default:'' }}" required autocomplete="username">
+                        {% if login_type == 'employee' %}<label class="form-label">Employee ID</label><input type="text" name="employee_id" class="form-control" value="{{ employee_id|default:'' }}" required autocomplete="username" placeholder="e.g. EMP-2">
+                        {% else %}<label class="form-label">{% if login_type == 'admin' %}Admin username{% else %}Username{% endif %}</label><input type="text" name="username" class="form-control" value="{{ username|default:'' }}" required autocomplete="username">{% endif %}
                     </div>
 
                     <div class="mb-3">
@@ -36,6 +37,7 @@
                     </button>
 
                 </form>
+                <div class="text-center mt-3"><a href="{% url 'employee_access' %}">Choose Employee or Admin login</a></div>
 
             </div>
         </div>

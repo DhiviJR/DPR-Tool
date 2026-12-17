@@ -1,0 +1,277 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} | DPR System{% endblock %}
+{% block content %}
+<div class="employee-form-heading mb-4">
+    <div class="employee-form-title-row mt-3">
+        <div class="employee-form-icon"><i class="bi bi-person-vcard"></i></div>
+        <div><h1 class="h3 mb-1">{{ title }}</h1><p class="text-muted mb-0">{% if title == 'Add employee' %}Create an employee profile and login.{% else %}Update employee details and login access.{% endif %}</p></div>
+        <a href="{% if employee %}{% url 'employee_detail' employee.pk %}{% else %}{% url 'employee_list' %}{% endif %}" class="employee-back-link ms-auto"><i class="bi bi-arrow-left me-2"></i>{% if employee %}Back to profile{% else %}Back to employees{% endif %}</a>
+    </div>
+</div>
+<div class="row justify-content-center"><div class="col-12 col-xl-10"><div class="card shadow-sm"><div class="card-body p-4"><form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+    {% if employee %}<div class="alert alert-info small">The employee ID is stored internally and cannot be changed. You can link an existing Employee login account below.</div>{% endif %}
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="row g-3">
+    {% for field in form %}{% if field.name == 'blood_group' %}<div class="col-12"><hr class="my-1"><h2 class="h6 mb-0">Personal details</h2></div>{% endif %}{% if field.name == 'department' %}<div class="col-12"><hr class="my-1"><h2 class="h6 mt-2 mb-0">Work details</h2></div>{% endif %}{% if field.name == 'government_proof_image' %}<div class="col-12"><h2 class="h6 mb-0">Government proof</h2></div>{% endif %}{% if field.name == 'password' %}<div class="col-12"><hr class="my-1"><h2 class="h6 mb-0">Employee login</h2></div>{% endif %}<div class="col-md-{% if field.name == 'notes' %}12{% elif field.name == 'is_active' %}12{% elif field.name == 'government_proof_image' %}12{% else %}6{% endif %}">
+        {% if field.name == 'is_active' %}<div class="form-check mt-3">{{ field }}<label class="form-check-label" for="{{ field.id_for_label }}">Active employee</label></div>
+        {% else %}<label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>{{ field }}{% endif %}
+        {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}{% if field.name == 'government_proof_image' and employee.government_proof_image %}<div class="small mt-2"><a href="{% url 'employee_proof_download' employee.pk %}"><i class="bi bi-download me-1"></i>Download current proof image</a></div>{% endif %}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+    </div>{% endfor %}
+    </div>
+
+    <section class="employee-repeat-section mt-4" data-repeat-prefix="experience">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h2 class="h5 mb-1">Past work experience</h2><p class="small text-muted mb-0">Add each previous company and job period.</p></div><button type="button" class="btn btn-outline-primary btn-sm" data-add-repeat-row="experience"><i class="bi bi-plus-lg me-1"></i>Add experience</button></div>
+        {{ experience_formset.management_form }}{% if experience_formset.non_form_errors %}<div class="alert alert-danger small">{{ experience_formset.non_form_errors }}</div>{% endif %}
+        <div id="experience-rows" class="employee-repeat-rows">
+        {% for row in experience_formset.forms %}<div class="employee-repeat-row" data-repeat-row>
+            {% for hidden in row.hidden_fields %}{{ hidden }}{% endfor %}
+            <div class="row g-3">
+            {% for field in row.visible_fields %}{% if field.name != 'DELETE' %}<div class="col-md-{% if field.name == 'responsibilities' %}12{% else %}6{% endif %}"><label class="form-label" for="{{ field.id_for_label }}">{% if field.name == 'years_worked' %}Number of years{% else %}{{ field.label }}{% endif %}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>{{ field }}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endif %}{% endfor %}
+            </div>
+            <div class="d-flex justify-content-end align-items-center gap-2 mt-2"><span class="small text-danger d-none" data-delete-note>Will be removed when saved</span><label class="small text-danger mb-0">{{ row.DELETE }} Remove row</label></div>
+        </div>{% endfor %}
+        </div>
+        <template id="experience-empty-form">{% with row=experience_formset.empty_form %}<div class="employee-repeat-row" data-repeat-row>
+            {% for hidden in row.hidden_fields %}{{ hidden }}{% endfor %}<div class="row g-3">
+            {% for field in row.visible_fields %}{% if field.name != 'DELETE' %}<div class="col-md-{% if field.name == 'responsibilities' %}12{% else %}6{% endif %}"><label class="form-label" for="{{ field.id_for_label }}">{% if field.name == 'years_worked' %}Number of years{% else %}{{ field.label }}{% endif %}</label>{{ field }}</div>{% endif %}{% endfor %}</div>
+            <div class="d-flex justify-content-end align-items-center gap-2 mt-2"><span class="small text-danger d-none" data-delete-note>Will be removed when saved</span><label class="small text-danger mb-0">{{ row.DELETE }} Remove row</label></div>
+        </div>{% endwith %}</template>
+    </section>
+
+    <section class="employee-repeat-section mt-4" data-repeat-prefix="education">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h2 class="h5 mb-1">Education details</h2><p class="small text-muted mb-0">Add each course or qualification.</p></div><button type="button" class="btn btn-outline-primary btn-sm" data-add-repeat-row="education"><i class="bi bi-plus-lg me-1"></i>Add education</button></div>
+        {{ education_formset.management_form }}{% if education_formset.non_form_errors %}<div class="alert alert-danger small">{{ education_formset.non_form_errors }}</div>{% endif %}
+        <div id="education-rows" class="employee-repeat-rows">
+        {% for row in education_formset.forms %}<div class="employee-repeat-row" data-repeat-row>
+            {% for hidden in row.hidden_fields %}{{ hidden }}{% endfor %}<div class="row g-3">
+            {% for field in row.visible_fields %}{% if field.name != 'DELETE' %}<div class="col-md-6"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}</label>{{ field }}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endif %}{% endfor %}</div>
+            <div class="d-flex justify-content-end align-items-center gap-2 mt-2"><span class="small text-danger d-none" data-delete-note>Will be removed when saved</span><label class="small text-danger mb-0">{{ row.DELETE }} Remove row</label></div>
+        </div>{% endfor %}
+        </div>
+        <template id="education-empty-form">{% with row=education_formset.empty_form %}<div class="employee-repeat-row" data-repeat-row>
+            {% for hidden in row.hidden_fields %}{{ hidden }}{% endfor %}<div class="row g-3">
+            {% for field in row.visible_fields %}{% if field.name != 'DELETE' %}<div class="col-md-6"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}</div>{% endif %}{% endfor %}</div>
+            <div class="d-flex justify-content-end align-items-center gap-2 mt-2"><span class="small text-danger d-none" data-delete-note>Will be removed when saved</span><label class="small text-danger mb-0">{{ row.DELETE }} Remove row</label></div>
+        </div>{% endwith %}</template>
+    </section>
+
+    <section class="employee-repeat-section mt-4">
+        <div class="mb-3"><h2 class="h5 mb-1">Bank account details</h2><p class="small text-muted mb-0">Bank information is visible to administrators and this employee only.</p></div>
+        {% if bank_form.non_field_errors %}<div class="alert alert-danger small">{{ bank_form.non_field_errors }}</div>{% endif %}
+        <div class="row g-3">{% for field in bank_form %}<div class="col-md-6"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}</div>
+    </section>
+
+    <div class="d-flex gap-2 mt-4"><button class="btn btn-primary">Save employee</button><a class="btn btn-outline-secondary" href="{% if employee %}{% url 'employee_detail' employee.pk %}{% else %}{% url 'employee_list' %}{% endif %}">Cancel</a></div>
+</form></div></div></div></div>
+{% endblock %}
+{% block extra_js %}
+<script>
+(function () {
+    document.querySelectorAll('[data-add-repeat-row]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const prefix = button.dataset.addRepeatRow;
+            const rows = document.getElementById(prefix + '-rows');
+            const total = document.getElementById('id_' + prefix + '-TOTAL_FORMS');
+            const template = document.getElementById(prefix + '-empty-form');
+            const index = Number(total.value);
+            rows.insertAdjacentHTML('beforeend', template.innerHTML.replaceAll('__prefix__', index));
+            total.value = index + 1;
+        });
+    });
+
+    document.addEventListener('change', function (event) {
+        if (!event.target.matches('input[type="checkbox"][name$="-DELETE"]')) return;
+        const row = event.target.closest('[data-repeat-row]');
+        const note = row.querySelector('[data-delete-note]');
+        row.classList.toggle('marked-for-delete', event.target.checked);
+        note.classList.toggle('d-none', !event.target.checked);
+    });
+
+    const employeeForm = document.querySelector('form[method="post"]');
+    if (!employeeForm) return;
+    const now = new Date();
+    const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+    function errorNode(field) {
+        let node = field.parentElement.querySelector('[data-live-validation]');
+        if (!node) {
+            node = document.createElement('div');
+            node.className = 'small text-danger mt-1';
+            node.dataset.liveValidation = 'true';
+            node.setAttribute('aria-live', 'polite');
+            field.insertAdjacentElement('afterend', node);
+        }
+        return node;
+    }
+
+    function setError(field, message) {
+        field.classList.toggle('is-invalid', Boolean(message));
+        field.classList.toggle('is-valid', !message && Boolean(field.value.trim()));
+        const node = errorNode(field);
+        node.textContent = message || '';
+        node.classList.toggle('d-none', !message);
+    }
+
+    function clearValidation(field) {
+        field.classList.remove('is-invalid', 'is-valid');
+        const node = field.parentElement.querySelector('[data-live-validation]');
+        if (node) {
+            node.textContent = '';
+            node.classList.add('d-none');
+        }
+    }
+
+    function validateBasic(field) {
+        if (field.type === 'checkbox' || field.type === 'hidden' || field.name.endsWith('-DELETE')) return true;
+        const value = field.value.trim();
+        let message = '';
+        if (field.required && !value) message = 'This field is required.';
+        else if (value && field.type === 'email' && field.validity.typeMismatch) message = 'Enter a valid email address.';
+        else if (value && field.name === 'phone' && !/^[0-9]{10}$/.test(value)) message = 'Enter exactly 10 digits.';
+        else if (field.type === 'file' && field.files?.[0] && !field.files[0].type.startsWith('image/')) message = 'Choose a valid image file.';
+        else if (field.type === 'file' && field.files?.[0]?.size > 5 * 1024 * 1024) message = 'Image must be 5 MB or smaller.';
+        else if (value && field.type === 'number' && field.validity.rangeUnderflow) message = 'Value is below the allowed minimum.';
+        else if (value && field.type === 'number' && field.validity.rangeOverflow) message = 'Value is above the allowed maximum.';
+        else if (value && field.type === 'number' && field.validity.stepMismatch) message = field.name.endsWith('years_worked') ? 'Use at most two decimal places.' : 'Enter a whole number.';
+        else if (value && field.name === 'date_joined' && value > localToday) message = 'Joining date cannot be in the future.';
+        else if (value && field.name === 'date_left') {
+            const startDate = employeeForm.querySelector('[name="date_joined"]')?.value;
+            const activeToggle = employeeForm.querySelector('[name="is_active"]');
+            if (activeToggle?.checked) message = 'Clear the last working day for an active employee.';
+            else if (startDate && value < startDate) message = 'Last working day cannot be before joining date.';
+        } else if (value && field.name === 'password_confirm') {
+            const password = employeeForm.querySelector('[name="password"]')?.value || '';
+            if (value !== password) message = 'Passwords do not match.';
+        } else if (value && field.name === 'account_number' && !/^\d{6,20}$/.test(value)) message = 'Enter 6 to 20 digits.';
+        else if (value && field.name === 'ifsc_code' && !/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/.test(value)) message = 'Enter a valid 11-character IFSC code.';
+        else if (value && field.name === 'cif_number' && !/^[A-Za-z0-9-]{4,30}$/.test(value)) message = 'Enter 4 to 30 letters, numbers, or hyphens.';
+        if (message) setError(field, message);
+        else if (value || field.classList.contains('is-invalid')) setError(field, '');
+        else clearValidation(field);
+        return !message;
+    }
+
+    function validateBankGroup() {
+        const names = ['account_holder_name', 'account_number', 'bank_name', 'ifsc_code', 'cif_number', 'branch_name'];
+        const fields = names.map(name => employeeForm.querySelector(`[name="${name}"]`)).filter(Boolean);
+        const hasAnyValue = fields.some(field => field.value.trim());
+        if (!hasAnyValue) {
+            fields.forEach(clearValidation);
+            return true;
+        }
+        let valid = true;
+        ['account_number', 'bank_name', 'ifsc_code', 'branch_name'].forEach(name => {
+            const field = employeeForm.querySelector(`[name="${name}"]`);
+            if (field && !validateBasic(field)) valid = false;
+        });
+        ['account_number', 'bank_name', 'ifsc_code', 'branch_name'].forEach(name => {
+            const field = employeeForm.querySelector(`[name="${name}"]`);
+            if (field && !field.value.trim()) {
+                setError(field, 'Required when adding bank details.');
+                valid = false;
+            }
+        });
+        const holder = employeeForm.querySelector('[name="account_holder_name"]');
+        const cif = employeeForm.querySelector('[name="cif_number"]');
+        [holder, cif].filter(Boolean).forEach(field => { if (!validateBasic(field)) valid = false; });
+        return valid;
+    }
+
+    function validateRepeatRow(row, prefix) {
+        const inputs = [...row.querySelectorAll('input:not([type="checkbox"]), textarea, select')];
+        if (row.querySelector('input[name$="-DELETE"]')?.checked) {
+            inputs.forEach(clearValidation);
+            return true;
+        }
+        const touched = inputs.some(field => field.value.trim());
+        if (!touched) {
+            inputs.forEach(clearValidation);
+            return true;
+        }
+        let valid = true;
+        const requiredNames = prefix === 'experience'
+            ? { company_name: 'Company name', years_worked: 'Number of years', start_date: 'Start date', end_date: 'End date' }
+            : { course: 'Course or qualification', institution: 'Institution', year_of_passing: 'Passing year' };
+        const requiredFields = new Set();
+        Object.entries(requiredNames).forEach(function ([name, label]) {
+            const field = row.querySelector(`[name$="-${name}"]`);
+            if (!field) return;
+            requiredFields.add(field);
+            if (!field.value.trim()) {
+                setError(field, `${label} is required for this row.`);
+                valid = false;
+            } else if (!validateBasic(field)) valid = false;
+        });
+        inputs.forEach(field => {
+            if (!requiredFields.has(field) && !validateBasic(field)) valid = false;
+        });
+        if (prefix === 'experience') {
+            const start = row.querySelector('[name$="-start_date"]')?.value;
+            const endField = row.querySelector('[name$="-end_date"]');
+            if (start && endField?.value && endField.value < start) {
+                setError(endField, 'End date cannot be before start date.');
+                valid = false;
+            }
+        } else {
+            const start = row.querySelector('[name$="-start_year"]')?.value;
+            const endField = row.querySelector('[name$="-end_year"]');
+            if (start && endField?.value && Number(endField.value) < Number(start)) {
+                setError(endField, 'End year cannot be before start year.');
+                valid = false;
+            }
+        }
+        return valid;
+    }
+
+    function validateAll() {
+        let valid = true;
+        employeeForm.querySelectorAll('input:not([type="checkbox"]):not([type="hidden"]), select, textarea').forEach(function (field) {
+            if (field.closest('[data-repeat-row]') || ['account_holder_name', 'account_number', 'bank_name', 'ifsc_code', 'cif_number', 'branch_name'].includes(field.name)) return;
+            if (!validateBasic(field)) valid = false;
+        });
+        employeeForm.querySelectorAll('[data-repeat-row]').forEach(function (row) {
+            const prefix = row.closest('[data-repeat-prefix]')?.dataset.repeatPrefix;
+            if (prefix && !validateRepeatRow(row, prefix)) valid = false;
+        });
+        if (!validateBankGroup()) valid = false;
+        return valid;
+    }
+
+    employeeForm.addEventListener('input', function (event) {
+        const field = event.target;
+        if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) return;
+        if (field.name === 'phone') field.value = field.value.replace(/[^0-9]/g, '').slice(0, 10);
+        const row = field.closest('[data-repeat-row]');
+        if (row) validateRepeatRow(row, row.closest('[data-repeat-prefix]')?.dataset.repeatPrefix);
+        else if (['account_holder_name', 'account_number', 'bank_name', 'ifsc_code', 'cif_number', 'branch_name'].includes(field.name)) validateBankGroup();
+        else {
+            validateBasic(field);
+            if (field.name === 'date_joined') {
+                const lastDay = employeeForm.querySelector('[name="date_left"]');
+                if (lastDay) validateBasic(lastDay);
+            }
+            if (field.name === 'password') {
+                const confirmation = employeeForm.querySelector('[name="password_confirm"]');
+                if (confirmation?.value) validateBasic(confirmation);
+            }
+        }
+    });
+
+    employeeForm.addEventListener('change', function (event) {
+        if (event.target.name === 'is_active') {
+            const lastDay = employeeForm.querySelector('[name="date_left"]');
+            if (lastDay) validateBasic(lastDay);
+        }
+        const row = event.target.closest('[data-repeat-row]');
+        if (row) validateRepeatRow(row, row.closest('[data-repeat-prefix]')?.dataset.repeatPrefix);
+    });
+
+    employeeForm.addEventListener('submit', function (event) {
+        if (!validateAll()) {
+            event.preventDefault();
+            employeeForm.querySelector('.is-invalid')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    });
+})();
+</script>
+{% endblock %}

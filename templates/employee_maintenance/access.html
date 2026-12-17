@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Employee Maintenance Login | DPR System{% endblock %}
+{% block content %}
+<div class="row justify-content-center py-4"><div class="col-xl-9">
+    <div class="text-center mb-4"><div class="text-muted small">EMPLOYEE MAINTENANCE</div><h1 class="h3">Choose your login type</h1><p class="text-muted mb-0">Select the account you want to use to continue.</p></div>
+    <div class="row g-4">
+        <div class="col-md-6"><div class="card h-100 shadow-sm"><div class="card-body p-4 d-flex flex-column">
+            <div class="rounded-circle bg-primary-subtle text-primary d-flex align-items-center justify-content-center mb-3" style="width:52px;height:52px"><i class="bi bi-person-badge fs-4"></i></div>
+            <h2 class="h5">Employee login</h2><p class="text-muted">Use your employee ID (for example, EMP-2) and password to view your own employment details and request leave.</p>
+            <div class="mt-auto"><a class="btn btn-primary w-100" href="{% url 'login' %}?login_type=employee">Continue as employee</a></div>
+        </div></div></div>
+        <div class="col-md-6"><div class="card h-100 shadow-sm"><div class="card-body p-4 d-flex flex-column">
+            <div class="rounded-circle bg-dark-subtle text-dark d-flex align-items-center justify-content-center mb-3" style="width:52px;height:52px"><i class="bi bi-shield-lock fs-4"></i></div>
+            <h2 class="h5">Admin login</h2><p class="text-muted">Use an administrator username and password to manage employee records and review leave.</p>
+            <div class="mt-auto">{% if is_admin %}<a class="btn btn-outline-primary w-100" href="{% url 'employee_list' %}">Continue to employee management</a>{% else %}<a class="btn btn-outline-primary w-100" href="{% url 'login' %}?login_type=admin">Continue as admin</a>{% endif %}</div>
+        </div></div></div>
+    </div>
+</div></div>
+{% endblock %}

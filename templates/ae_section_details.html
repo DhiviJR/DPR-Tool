@@ -1,0 +1,163 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if section == 'email' %}Emails{% elif section == 'rfq' %}RFQ{% else %}DPR View{% endif %} Details | DPR System{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h5 class="fw-bold mb-1">
+            {% if section == 'email' %}
+            <i class="bi bi-envelope-paper-heart me-2 text-primary"></i>Emails — Today ({{ today_count }}) &amp; Total ({{ total_count }})
+            {% elif section == 'rfq' %}
+            <i class="bi bi-envelope-paper me-2 text-info"></i>RFQ — Today ({{ today_count }}) &amp; Total ({{ total_count }})
+            {% else %}
+            <i class="bi bi-journal-text me-2 text-primary"></i>DPR View — Today ({{ today_count }}) &amp; Total ({{ total_count }})
+            {% endif %}
+        </h5>
+        <p class="text-muted small mb-0">Today and Total items</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'dashboard' %}" class="btn btn-sm btn-outline-secondary">
+            <i class="bi bi-arrow-left me-1"></i>Back to Dashboard
+        </a>
+        {% if section == 'email' %}
+        <a href="{% url 'email_classifier:dashboard' %}" class="btn btn-sm btn-primary">Open Emails Page</a>
+        {% elif section == 'rfq' %}
+        <a href="{% url 'rfq_details' %}" class="btn btn-sm btn-primary">Open RFQ Page</a>
+        {% else %}
+        <a href="{% url 'dpr_view' %}" class="btn btn-sm btn-primary">Open DPR View Page</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card shadow-sm border-0">
+    <div class="card-body">
+        <ul class="nav nav-pills mb-3" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active btn-sm" data-bs-toggle="pill" data-bs-target="#aeTodayTab" type="button">
+                    Today ({{ today_count }})
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link btn-sm" data-bs-toggle="pill" data-bs-target="#aeTotalTab" type="button">
+                    Total ({{ total_count }})
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+            <div class="tab-pane fade show active" id="aeTodayTab">
+                <div class="table-responsive">
+                    {% if section == 'email' %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>Subject</th><th>Sender</th><th>Category</th><th>Status</th><th>Received</th></tr></thead>
+                        <tbody>
+                            {% for e in today_items %}
+                            <tr>
+                                <td>{{ e.subject|truncatechars:60 }}</td>
+                                <td class="small">{{ e.sender|truncatechars:40 }}</td>
+                                <td><span class="badge bg-info text-dark">{{ e.final_category|default:e.ai_category|default:'-' }}</span></td>
+                                <td>{% if e.is_added_to_rfq or e.is_added_to_po %}<span class="badge bg-success">Completed</span>{% else %}<span class="badge bg-warning text-dark">Pending</span>{% endif %}</td>
+                                <td class="small text-muted">{{ e.received_at|date:"d-m-Y H:i" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="5" class="text-center text-muted py-4">No emails today</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% elif section == 'rfq' %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>RFQ No</th><th>Customer</th><th>Status</th><th>Date</th></tr></thead>
+                        <tbody>
+                            {% for r in today_items %}
+                            <tr>
+                                <td class="fw-semibold">{{ r.rfq_no }}</td>
+                                <td>{{ r.customer.customer_name|default:'-' }}</td>
+                                <td>{% if r.quotation_email_sent %}<span class="badge bg-success">Completed</span>{% else %}<span class="badge bg-warning text-dark">Pending</span>{% endif %}</td>
+                                <td class="small text-muted">{{ r.created_at|date:"d-m-Y" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="text-center text-muted py-4">No RFQs today</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>Serial No</th><th>Customer</th><th>PO Number</th><th>Qty Delivered</th><th>Date</th></tr></thead>
+                        <tbody>
+                            {% for d in today_items %}
+                            <tr>
+                                <td class="fw-semibold">{{ d.serial_number }}</td>
+                                <td>{{ d.customer.customer_name|default:'-' }}</td>
+                                <td>{{ d.po_number|default:'-' }}</td>
+                                <td>{{ d.customer_qty_delivered }}/{{ d.total_quantity_ordered }}</td>
+                                <td class="small text-muted">{{ d.created_at|date:"d-m-Y" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="5" class="text-center text-muted py-4">No DPRs today</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="tab-pane fade" id="aeTotalTab">
+                <div class="table-responsive">
+                    {% if section == 'email' %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>Subject</th><th>Sender</th><th>Category</th><th>Status</th><th>Received</th></tr></thead>
+                        <tbody>
+                            {% for e in total_items %}
+                            <tr>
+                                <td>{{ e.subject|truncatechars:60 }}</td>
+                                <td class="small">{{ e.sender|truncatechars:40 }}</td>
+                                <td><span class="badge bg-info text-dark">{{ e.final_category|default:e.ai_category|default:'-' }}</span></td>
+                                <td>{% if e.is_added_to_rfq or e.is_added_to_po %}<span class="badge bg-success">Completed</span>{% else %}<span class="badge bg-warning text-dark">Pending</span>{% endif %}</td>
+                                <td class="small text-muted">{{ e.received_at|date:"d-m-Y H:i" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="5" class="text-center text-muted py-4">No emails found</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% elif section == 'rfq' %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>RFQ No</th><th>Customer</th><th>Status</th><th>Date</th></tr></thead>
+                        <tbody>
+                            {% for r in total_items %}
+                            <tr>
+                                <td class="fw-semibold">{{ r.rfq_no }}</td>
+                                <td>{{ r.customer.customer_name|default:'-' }}</td>
+                                <td>{% if r.quotation_email_sent %}<span class="badge bg-success">Completed</span>{% else %}<span class="badge bg-warning text-dark">Pending</span>{% endif %}</td>
+                                <td class="small text-muted">{{ r.created_at|date:"d-m-Y" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="text-center text-muted py-4">No RFQs found</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light"><tr><th>Serial No</th><th>Customer</th><th>PO Number</th><th>Qty Delivered</th><th>Date</th></tr></thead>
+                        <tbody>
+                            {% for d in total_items %}
+                            <tr>
+                                <td class="fw-semibold">{{ d.serial_number }}</td>
+                                <td>{{ d.customer.customer_name|default:'-' }}</td>
+                                <td>{{ d.po_number|default:'-' }}</td>
+                                <td>{{ d.customer_qty_delivered }}/{{ d.total_quantity_ordered }}</td>
+                                <td class="small text-muted">{{ d.created_at|date:"d-m-Y" }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="5" class="text-center text-muted py-4">No DPRs found</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

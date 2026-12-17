@@ -363,7 +363,7 @@
 
                     <div class="mb-3">
                         <label for="modalPaymentNotes" class="form-label fw-semibold">Notes / Reference (Optional)</label>
-                        <textarea id="modalPaymentNotes" name="payment_notes" class="form-control" rows="2" placeholder="Cheque / NEFT / UTR number or remarks..."></textarea>
+                        <textarea id="modalPaymentNotes" name="payment_notes" class="form-control js-auto-expand" rows="1" placeholder="Cheque / NEFT / UTR number or remarks..." style="min-height: 38px; resize: vertical; overflow-y: hidden;"></textarea>
                     </div>
                 </div>
                 <div class="modal-footer bg-light px-4 py-3">
@@ -432,7 +432,7 @@
 
                     <div class="mb-2">
                         <label for="modalExtraAttachment" class="form-label fw-semibold">Attachment</label>
-                        <input type="file" id="modalExtraAttachment" name="extra_attachment" class="form-control">
+                        <input type="file" id="modalExtraAttachment" name="extra_attachment" class="form-control" multiple>
                         <div class="form-text text-muted small">Use this if you want to attach any supporting file manually.</div>
                     </div>
                 </div>

@@ -1,7 +1,8 @@
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.contrib.auth import authenticate, login, logout
 from django.contrib import messages
-from .models import CustomUser, UserDetail
+from .models import CustomUser, UserProfile, UserDetail
 from django.contrib.auth.decorators import login_required
 from .decorators import role_required
 from django.views.decorators.csrf import csrf_exempt
@@ -9,23 +10,25 @@ from django.conf import settings
 from django.core.mail import EmailMessage
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from customers.models import Customer
+from customers.models import Customer, Region
 from suppliers.models import Supplier
 from dpr.models import DPR
 from products.models import CustomerProduct, SupplierProduct, ProductType, ProductTypeSpecField
-from rfq.models import RFQ, RFQProduct, RFQSupplierPrice, RFQQuotation, RFQEmailMessage
+from rfq.models import RFQ, RFQProduct, RFQSupplierPrice, RFQQuotation, RFQEmailMessage, RFQQuotationApprovalLog
 from .email_services import send_threaded_rfq_email, sync_rfq_inbox, check_customer_email_match
 from django.http import HttpResponse, JsonResponse, Http404
 from django.db import transaction
-from django.db.models import Sum, Case, When, Value, IntegerField, Q
+from django.db.models import Sum, Case, When, Value, IntegerField, Q, Prefetch, Count
 from django.db.models.functions import Coalesce
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
-from datetime import timedelta
+from datetime import timedelta, date, datetime
 from io import BytesIO
 from pathlib import PurePath
 from zipfile import ZIP_DEFLATED, ZipFile
 from types import SimpleNamespace
+import os
+import time
 import re
 import html
 import json
@@ -42,7 +45,7 @@ def _get_rfq_row_alert_class(rfq):
 
     Returns a CSS class string for row highlighting:
     - 'table-danger': Red background when any product is waiting for price details or quotation not sent after 3 days.
-    - 'table-success': Green background when all products are quotation sent.
+    - 'table-success': Green background when all products are quotation sent or quotation has been emailed.
     - Empty string: No highlighting (normal row)
     """
 
@@ -50,6 +53,13 @@ def _get_rfq_row_alert_class(rfq):
         return ''
 
     products = list(rfq.products.all())
+    quotes = list(rfq.quotations.all()) if hasattr(rfq, 'quotations') else []
+    has_sent_quote = any(getattr(q, 'email_sent', False) for q in quotes)
+
+    # Check if quotation has already been sent to customer for this RFQ
+    if rfq.quotation_email_sent or has_sent_quote:
+        return 'table-success'
+
     if not products:
         return ''
 
@@ -134,22 +144,25 @@ def _quote_number_sequence(quotation_number):
     return int(match.group(1)), match.group(2)
 
 
-def _get_next_mes_quote_base_no(rfq=None):
-    if rfq and getattr(rfq, 'mail_date', None):
-        year = rfq.mail_date.year
-    else:
-        year = timezone.localdate().year
-    year_suffix = f"{str(year)[-2:]}-{str(year + 1)[-2:]}"
+def _get_financial_year_suffix(ref_date=None):
+    """Return Indian financial year suffix like '25-26' (Apr-Mar)."""
+    d = ref_date or timezone.localdate()
+    if d.month >= 4:
+        return f"{d.year % 100:02d}-{(d.year + 1) % 100:02d}"
+    return f"{(d.year - 1) % 100:02d}-{d.year % 100:02d}"
 
-    # The quotation sequence for 26-27 starts from MES_Q0473/26-27 and follows in order
-    max_seq = 472 if year_suffix == '26-27' else 0
+
+def _get_next_mes_quote_base_no(rfq=None):
+    # Starting sequence for Quotation follows financial year (e.g. MES_Q00001_26-27)
+    year_suffix = _get_financial_year_suffix()
+    max_seq = 0
 
     for quote_no in RFQQuotation.objects.values_list('quotation_number', flat=True):
         seq, suffix = _quote_number_sequence(quote_no)
         if suffix == year_suffix and seq is not None:
             max_seq = max(max_seq, seq)
 
-    return f"MES_Q{max_seq + 1:04d}/{year_suffix}"
+    return f"MES_Q{max_seq + 1:05d}_{year_suffix}"
 
 
 def _get_mes_quote_no(rfq):
@@ -287,9 +300,16 @@ def _format_mes_quote_no(rfq, revision_number=0, base_quote_no=None):
 
 
 def _get_next_dpr_no():
-    last_dpr = DPR.objects.order_by('-id').first()
-    next_dpr_id = (last_dpr.id + 1) if last_dpr else 1
-    return f"DPR-{timezone.now().year}-{next_dpr_id:04d}"
+    import re
+    # Starting sequence for DPR number starts from DPR-2026-0001 and follows the order
+    year = timezone.now().year
+    max_dpr_seq = 0
+    for sn in DPR.objects.values_list('serial_number', flat=True):
+        m = re.match(r'^DPR-\d+-(\d+)$', sn or '')
+        if m:
+            max_dpr_seq = max(max_dpr_seq, int(m.group(1)))
+    next_dpr_seq = max_dpr_seq + 1
+    return f"DPR-{year}-{next_dpr_seq:04d}"
 
 
 def _normalize_spec_key(key):
@@ -457,23 +477,44 @@ def _normalize_product_specifications(raw_specs):
         if not isinstance(val, str):
             return val
         s = html.unescape(val).strip()
-        if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
-            s = s[1:-1].strip()
-            s = html.unescape(s).strip()
-        if (s.startswith('{') and s.endswith('}')) or (s.startswith('[') and s.endswith(']')):
-            try:
-                return json.loads(s)
-            except Exception:
+        for _ in range(3):
+            if not isinstance(s, str):
+                break
+            s = s.strip()
+            if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
                 try:
-                    return json.loads(s.replace("'", '"'))
+                    s = json.loads(s)
+                    continue
                 except Exception:
-                    pass
-        m = re.search(r'(?:SPECIFICATION\s*[:\-]\s*)?(\{.*?\})', s, re.DOTALL)
-        if m:
-            try:
-                return json.loads(m.group(1))
-            except Exception:
-                pass
+                    s = s[1:-1].strip()
+            if (s.startswith('{') and s.endswith('}')) or (s.startswith('[') and s.endswith(']')):
+                try:
+                    s = json.loads(s)
+                    continue
+                except Exception:
+                    try:
+                        s = json.loads(s.replace("'", '"'))
+                        continue
+                    except Exception:
+                        try:
+                            import ast
+                            s = ast.literal_eval(s)
+                            continue
+                        except Exception:
+                            pass
+            m = re.search(r'(?:SPECIFICATION\s*[:\-]\s*)?(\{.*?\})', s, re.DOTALL)
+            if m:
+                try:
+                    s = json.loads(m.group(1))
+                    continue
+                except Exception:
+                    try:
+                        import ast
+                        s = ast.literal_eval(m.group(1))
+                        continue
+                    except Exception:
+                        pass
+            break
         return s
 
     if isinstance(specs, str):
@@ -574,6 +615,35 @@ def _format_product_description_lines(product_name, specs_dict, remarks=None):
                 lines.append(rem_part)
 
     return lines
+
+
+def _get_customer_product_item_description(cp, dpr=None):
+    if not cp:
+        return ''
+    raw_specs = _normalize_product_specifications(getattr(cp, 'product_specifications', None))
+    dpr = dpr or getattr(cp, 'dpr', None)
+    if not raw_specs and dpr and getattr(dpr, 'quotation_number', None):
+        quote_candidates = [q.strip() for q in dpr.quotation_number.split(',') if q.strip()]
+        for q_cand in quote_candidates:
+            clean_cand = q_cand.split('(')[0].strip()
+            q_recs = RFQQuotation.objects.filter(quotation_number__icontains=clean_cand).order_by('-revision_number', '-id')
+            for q_rec in q_recs:
+                if q_rec and q_rec.products_snapshot:
+                    for snap in q_rec.products_snapshot:
+                        snap_name = snap.get('product_name', '').strip().lower()
+                        cp_name = (cp.product_name or '').strip().lower()
+                        if snap_name == cp_name or cp_name in snap_name or snap_name in cp_name:
+                            cand = _normalize_product_specifications(snap.get('product_specifications'))
+                            if cand:
+                                raw_specs = cand
+                                break
+                if raw_specs:
+                    break
+            if raw_specs:
+                break
+    lines = _format_product_description_lines(cp.product_name, raw_specs, cp.remarks)
+    desc_lines = lines[1:] if len(lines) > 1 and lines[0].lower().startswith('<b>') else lines
+    return ' | '.join(desc_lines) if desc_lines else (cp.remarks or '')
 
 
 def _serialize_quotation_products(products, custom_terms=None):
@@ -729,8 +799,8 @@ def _create_rfq_quotation_record(rfq, products, product_ids, email_sent=False, c
         quotation_number = _get_next_mes_quote_base_no(rfq)
         while RFQQuotation.objects.filter(quotation_number=quotation_number).exists():
             seq, suffix = _quote_number_sequence(quotation_number)
-            year_suffix = suffix or (f"{str(rfq.mail_date.year)[-2:]}-{str(rfq.mail_date.year + 1)[-2:]}" if rfq and getattr(rfq, 'mail_date', None) else '26-27')
-            quotation_number = f"MES_Q{(seq or 472) + 1:04d}/{year_suffix}"
+            year_suffix = suffix or _get_financial_year_suffix()
+            quotation_number = f"MES_Q{(seq or 0) + 1:05d}_{year_suffix}"
 
     quotation = RFQQuotation.objects.create(
         rfq=rfq,
@@ -906,16 +976,23 @@ def _get_default_rfq_quotation_terms(rfq, products):
         installation_str,
         'Discount : Negotiable',
         f'Quotation Validity : This offer is Valid till {valid_till}',
-        f'Purchase Order : Purchase Order must be send to {settings.DEFAULT_FROM_EMAIL}',
+        'Purchase Order : Purchase Order must be send to info@mesinstruments.co.in',
         'Cancellation: Once Order confirmed, orders cannot be cancelled or altered.',
         'Force Majeure: The Company is not liable for delay or failure due to natural calamities, strikes, or transport issues.',
         'Confidentiality: All technical documents and data shared are confidential and shall not be disclosed without consent.',
         'Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.',
+        'Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.',
     ]
     return terms
 
 def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
+    import os
+    import re
+    from decimal import Decimal
+    from io import BytesIO
     from xml.sax.saxutils import escape as xml_escape
+    from django.conf import settings
+    from django.utils import timezone
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
     from reportlab.lib.pagesizes import A4
@@ -929,6 +1006,46 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
         TableStyle,
     )
     from reportlab.pdfgen import canvas
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfbase.pdfmetrics import registerFontFamily
+
+    # Font setup: Calibri (Standard Office Corporate font from reference PDF) with Roboto/Helvetica fallback
+    font_regular = 'Helvetica'
+    font_bold = 'Helvetica-Bold'
+
+    fonts_dir = os.path.join(settings.BASE_DIR, 'static', 'fonts')
+    calibri_reg = os.path.join(fonts_dir, 'Calibri-Regular.ttf')
+    calibri_bld = os.path.join(fonts_dir, 'Calibri-Bold.ttf')
+    roboto_reg = os.path.join(fonts_dir, 'Roboto-Regular.ttf')
+    roboto_bld = os.path.join(fonts_dir, 'Roboto-Bold.ttf')
+
+    if os.path.exists(calibri_reg) and os.path.exists(calibri_bld):
+        try:
+            reg_names = pdfmetrics.getRegisteredFontNames()
+            if 'Calibri' not in reg_names:
+                pdfmetrics.registerFont(TTFont('Calibri', calibri_reg))
+            if 'Calibri-Bold' not in reg_names:
+                pdfmetrics.registerFont(TTFont('Calibri-Bold', calibri_bld))
+            registerFontFamily('Calibri', normal='Calibri', bold='Calibri-Bold')
+            font_regular = 'Calibri'
+            font_bold = 'Calibri-Bold'
+        except Exception:
+            font_regular = 'Helvetica'
+            font_bold = 'Helvetica-Bold'
+    elif os.path.exists(roboto_reg) and os.path.exists(roboto_bld):
+        try:
+            reg_names = pdfmetrics.getRegisteredFontNames()
+            if 'Roboto' not in reg_names:
+                pdfmetrics.registerFont(TTFont('Roboto', roboto_reg))
+            if 'Roboto-Bold' not in reg_names:
+                pdfmetrics.registerFont(TTFont('Roboto-Bold', roboto_bld))
+            registerFontFamily('Roboto', normal='Roboto', bold='Roboto-Bold')
+            font_regular = 'Roboto'
+            font_bold = 'Roboto-Bold'
+        except Exception:
+            font_regular = 'Helvetica'
+            font_bold = 'Helvetica-Bold'
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -936,51 +1053,57 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
         pagesize=A4,
         rightMargin=14 * mm,
         leftMargin=14 * mm,
-        topMargin=46 * mm,  # Increased top margin to clear canvas headers
-        bottomMargin=15 * mm,
+        topMargin=46 * mm,
+        bottomMargin=12 * mm,
     )
     styles = getSampleStyleSheet()
     normal = ParagraphStyle(
         'MESNormal',
         parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=8.5,
-        leading=11,
+        fontName=font_regular,
+        fontSize=9,
+        leading=12,
         alignment=TA_LEFT,
     )
     small = ParagraphStyle(
         'MESSmall',
         parent=normal,
-        fontSize=7.5,
-        leading=9,
+        fontSize=8,
+        leading=10.5,
     )
     title_style = ParagraphStyle(
         'MESTitle',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
         fontSize=12,
-        leading=14,
+        leading=15,
         alignment=TA_CENTER,
     )
     investment_title_style = ParagraphStyle(
         'MESInvestmentTitle',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
         fontSize=11,
-        leading=13,
+        leading=14,
         alignment=TA_CENTER,
     )
     terms_title_style = ParagraphStyle(
         'MESTermsTitle',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
         fontSize=11,
-        leading=13,
+        leading=14,
         alignment=TA_LEFT,
     )
     centered = ParagraphStyle(
         'MESCentered',
         parent=normal,
+        alignment=TA_CENTER,
+    )
+    centered_bold = ParagraphStyle(
+        'MESCenteredBold',
+        parent=normal,
+        fontName=font_bold,
         alignment=TA_CENTER,
     )
     right = ParagraphStyle(
@@ -1016,26 +1139,22 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
 
                 # Draw Header
                 self.saveState()
-                # Draw Logo Box / Image
-                import os
                 logo_path = os.path.join(settings.BASE_DIR, 'static', 'images', 'mes_logo.jpg')
                 if os.path.exists(logo_path):
                     self.drawImage(logo_path, 14 * mm, self._pagesize[1] - 32 * mm, width=29 * mm, height=20 * mm)
                 else:
                     self.setFillColor(colors.black)
                     self.rect(14 * mm, self._pagesize[1] - 32 * mm, 20 * mm, 20 * mm, fill=True, stroke=False)
-                    
-                    # Draw Logo Text "MES"
                     self.setFillColor(colors.white)
-                    self.setFont("Helvetica-Bold", 24)
+                    self.setFont(font_bold, 24)
                     self.drawCentredString(14 * mm + 10 * mm, self._pagesize[1] - 32 * mm + 6 * mm, "MES")
                 
                 # Draw Company Info
                 self.setFillColor(colors.black)
-                self.setFont("Helvetica-Bold", 13)
+                self.setFont(font_bold, 13)
                 self.drawCentredString(self._pagesize[0] / 2.0 + 10 * mm, self._pagesize[1] - 15 * mm, "METROLOGY ENGINEERING SOLUTIONS")
                 
-                self.setFont("Helvetica", 8)
+                self.setFont(font_regular, 8.5)
                 self.drawCentredString(self._pagesize[0] / 2.0 + 10 * mm, self._pagesize[1] - 19 * mm, "NO.684/9, Sri Sai Jayalakshmi Complex, Maruthi Nagar,")
                 self.drawCentredString(self._pagesize[0] / 2.0 + 10 * mm, self._pagesize[1] - 22 * mm, "2nd Cross, Dharga, Opposite to Sathya mess, Hosur, Krishnagiri, Tamil Nadu - 635109")
                 self.drawCentredString(self._pagesize[0] / 2.0 + 10 * mm, self._pagesize[1] - 25 * mm, "Phone : +91-965-577-8807 / +91-965-577-8871")
@@ -1048,8 +1167,9 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
                 
                 # Draw Quote No and Date under line
                 self.setFillColor(colors.black)
-                self.setFont("Helvetica", 9)
+                self.setFont(font_bold, 9)
                 self.drawString(14 * mm, self._pagesize[1] - 39 * mm, f"Quote No : {quote_no}")
+                self.setFont(font_regular, 9)
                 self.drawRightString(self._pagesize[0] - 14 * mm, self._pagesize[1] - 39 * mm, f"Date : {quote_date}")
                 
                 # Draw a thin separator line under Quote No and Date
@@ -1059,7 +1179,7 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
 
                 # Draw footer page number (Page X of Y)
                 self.saveState()
-                self.setFont("Helvetica-Bold", 9)
+                self.setFont(font_bold, 9)
                 text = f"Page {self._pageNumber} of {page_count}"
                 self.drawRightString(self._pagesize[0] - 10 * mm, 3 * mm, text)
                 self.restoreState()
@@ -1077,11 +1197,11 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
 
     story.append(Paragraph('<b><u>Quotation (Confidential)</u></b>', title_style))
     story.append(Spacer(1, 4))
-    story.append(Paragraph(f'Quote No : {quote_no}', normal))
-    story.append(Paragraph(f'Enquiry No : {enquiry_no}', normal))
+    story.append(Paragraph(f'<b>Quote No : {quote_no}</b>', normal))
+    story.append(Paragraph(f'<b>Enquiry No : {enquiry_no}</b>', normal))
     story.append(Spacer(1, 4))
     story.append(Paragraph('<b>To:</b>', normal))
-    story.append(Paragraph(f'M/s. {pdf_text(customer.customer_name)}', normal))
+    story.append(Paragraph(f'<b>M/s. {pdf_text(customer.customer_name)}</b>', normal))
     if customer_address:
         story.append(Paragraph(pdf_text(customer_address).replace('\n', '<br/>'), normal))
     if customer.region:
@@ -1127,32 +1247,32 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
             kind_attention = c_person
 
     if kind_attention:
-        story.append(Paragraph(f'Kind Attension : {pdf_text(kind_attention)}', normal))
+        story.append(Paragraph(f'<b>Kind Attention : {pdf_text(kind_attention)}</b>', normal))
     else:
-        story.append(Paragraph('Kind Attension : -', normal))
+        story.append(Paragraph('<b>Kind Attention : -</b>', normal))
     story.append(Paragraph(f'Phone :{pdf_text(customer_phone)}', normal))
     if customer.email:
         story.append(Paragraph(f'Email-ID :{pdf_text(customer.email)}', normal))
 
-    story.append(Spacer(1, 10))
+    story.append(Spacer(1, 8))
     story.append(Paragraph('Dear Sir,', normal))
     story.append(Paragraph(
         '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;As per your enquiry, we are glad to submit our best offer. Assuring of our best and prompt services at all times.',
         normal
     ))
-    story.append(Spacer(1, 10))
+    story.append(Spacer(1, 8))
     story.append(Paragraph('<b><u>Your Investment</u></b>', investment_title_style))
     story.append(Spacer(1, 6))
 
     table_data = [[
-        Paragraph('<b>S.No</b>', centered),
-        Paragraph('<b>Product</b>', centered),
-        Paragraph('<b>Description</b>', centered),
-        Paragraph('<b>HSN/SAC</b>', centered),
-        Paragraph('<b>Quantity</b>', centered),
-        Paragraph('<b>Unit</b>', centered),
-        Paragraph('<b>Rate</b>', centered),
-        Paragraph('<b>Total(Rs.)</b>', centered),
+        Paragraph('<b>S.No</b>', centered_bold),
+        Paragraph('<b>Product</b>', centered_bold),
+        Paragraph('<b>Description</b>', centered_bold),
+        Paragraph('<b>HSN/SAC</b>', centered_bold),
+        Paragraph('<b>Quantity</b>', centered_bold),
+        Paragraph('<b>Unit</b>', centered_bold),
+        Paragraph('<b>Rate</b>', centered_bold),
+        Paragraph('<b>Total(Rs.)</b>', centered_bold),
     ]]
 
     subtotal = Decimal('0.00')
@@ -1172,9 +1292,20 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
             product.remarks
         )
         escaped_desc = []
-        for line in desc_lines:
-            if line.startswith('<b>') and line.endswith('</b>'):
+        for i_line, line in enumerate(desc_lines):
+            if i_line == 0:
+                clean_pname = line[3:-4] if (line.startswith('<b>') and line.endswith('</b>')) else line
+                escaped_desc.append(f"<b>{pdf_text(clean_pname)}</b>")
+            elif line.startswith('<b>') and line.endswith('</b>'):
                 escaped_desc.append(f"<b>{pdf_text(line[3:-4])}</b>")
+            elif ':' in line:
+                parts = line.split(':', 1)
+                label_part = parts[0].strip()
+                val_part = parts[1].strip()
+                if val_part:
+                    escaped_desc.append(f"<b>{pdf_text(label_part)} :</b> {pdf_text(val_part)}")
+                else:
+                    escaped_desc.append(f"<b>{pdf_text(label_part)} :</b>")
             else:
                 escaped_desc.append(pdf_text(line))
         description_text = '<br/>'.join(escaped_desc)
@@ -1183,7 +1314,7 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
         
         table_data.append([
             Paragraph(str(index), centered),
-            Paragraph(pdf_text(product.product_type or 'P0011'), centered),
+            Paragraph(f"<b>{pdf_text(product.product_type or 'P0011')}</b>", centered),
             Paragraph(description_text, small),
             Paragraph(hsn_code, centered),
             Paragraph(str(product.quantity), centered),
@@ -1201,19 +1332,18 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#a7d3ef')),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 3.5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
             ('LEFTPADDING', (0, 0), (-1, -1), 3),
             ('RIGHTPADDING', (0, 0), (-1, -1), 3),
         ])
     )
     story.append(product_table)
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # 7. Terms & Conditions
     story.append(Paragraph('<b><u>Our Terms & Conditions</u></b>', terms_title_style))
-    story.append(Spacer(1, 4))
+    story.append(Spacer(1, 3))
     
     if not custom_terms and products:
         for p in products:
@@ -1229,10 +1359,24 @@ def _build_rfq_quotation_pdf(rfq, products, quote_no=None, custom_terms=None):
     else:
         terms = _get_default_rfq_quotation_terms(rfq, products)
 
+    term_style = ParagraphStyle(
+        'MESTermItem',
+        parent=normal,
+        fontSize=8,
+        leading=11,
+        spaceAfter=2,
+    )
+
     for index, term in enumerate(terms, start=1):
         clean_term = re.sub(r'^\d+[\.\)]\s*', '', term).strip()
-        story.append(Paragraph(pdf_text(f'{index}. {clean_term}'), small))
-
+        if ':' in clean_term:
+            parts = clean_term.split(':', 1)
+            term_label = parts[0].strip()
+            term_val = parts[1].strip()
+            term_html = f"{index}. <b>{pdf_text(term_label)} :</b> {pdf_text(term_val)}"
+        else:
+            term_html = f"{index}. {pdf_text(clean_term)}"
+        story.append(Paragraph(term_html, term_style))
 
     doc.build(story, canvasmaker=NumberedCanvas)
     buffer.seek(0)
@@ -1275,13 +1419,20 @@ def _send_rfq_supplier_price_requests(
 
     sent_count = 0
     failed_suppliers = []
-    attachment_payload = None
+    attachment_payloads = []
     if email_attachment:
-        attachment_payload = (
-            email_attachment.name,
-            email_attachment.read(),
-            getattr(email_attachment, 'content_type', None) or 'application/octet-stream'
-        )
+        att_list = email_attachment if isinstance(email_attachment, (list, tuple)) else [email_attachment]
+        for att in att_list:
+            if att:
+                try:
+                    att.seek(0)
+                except Exception:
+                    pass
+                attachment_payloads.append((
+                    att.name,
+                    att.read(),
+                    getattr(att, 'content_type', None) or 'application/octet-stream'
+                ))
 
     def render_template(template, context):
         rendered = template or ''
@@ -1357,12 +1508,12 @@ def _send_rfq_supplier_price_requests(
                 subject=subject,
                 body=message,
                 from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[getattr(settings, 'SUPPLIER_RFQ_TO_EMAIL', 'ftp@mesinstruments.co.in')],  # Host copy recipient (ftp@mesinstruments.co.in); suppliers stay in BCC
+                to=[getattr(settings, 'SUPPLIER_RFQ_TO_EMAIL', 'purchase@mesinstruments.co.in')],  # Host copy recipient (purchase@mesinstruments.co.in); suppliers stay in BCC
                 bcc=recipient_list,
                 cc=cc_list,
             )
-            if attachment_payload:
-                email.attach(*attachment_payload)
+            for att_payload in attachment_payloads:
+                email.attach(*att_payload)
             email.send(fail_silently=False)
             sent_count += 1
         except Exception as exc:
@@ -1471,27 +1622,49 @@ def _get_dpr_row_class(filter_state):
 
 @csrf_exempt
 def user_login(request):
-    if request.method == 'GET' and request.user.is_authenticated:
-        logout(request)
-
     error = None
     username = ''
+    employee_id = ''
+    login_type = request.GET.get('login_type') or request.POST.get('login_type') or ''
 
     if request.method == 'POST':
-        username = request.POST.get('username')
+        username = (request.POST.get('username') or '').strip()
         password = request.POST.get('password')
-
-        user = authenticate(username=username, password=password)
+        if login_type == 'employee':
+            from employee_maintenance.models import Employee
+            employee_id = (request.POST.get('employee_id') or '').strip()
+            employee = Employee.objects.select_related('user').filter(
+                employee_code__iexact=employee_id,
+                is_active=True,
+                user__is_active=True,
+                user__profile__role=UserProfile.ROLE_EMPLOYEE,
+            ).first()
+            username = employee.user.username if employee else ''
+            user = authenticate(username=username, password=password) if username else None
+        else:
+            user = authenticate(username=username, password=password)
+            if user and login_type == 'admin' and not user.is_admin:
+                user = None
+            elif user and user.is_employee:
+                user = None
+                error = 'Employee accounts must use the Employee login with an employee ID.'
 
         if user is not None:
             login(request, user)
+            if user.is_employee:
+                return redirect('employee_self_service')
+            if login_type == 'admin':
+                return redirect('employee_list')
             return redirect('dashboard')
         else:
-            error = 'Invalid username or password.'
+            if not error:
+                error = 'Invalid employee ID or password.' if login_type == 'employee' else 'Invalid username or password, or this account does not have admin access.'
 
     return render(request, 'login.html', {
         'error': error,
         'username': username,
+        'employee_id': employee_id,
+        'login_type': login_type,
     })
 
 
@@ -1505,23 +1678,44 @@ def user_logout(request):
 
 @role_required('ADMIN')
 def register(request):
+    error = None
+    selected_role = UserProfile.ROLE_EMPLOYEE
     if request.method == 'POST':
-        username = request.POST.get('username')
-        password = request.POST.get('password')
-        user_type = request.POST.get('user_type')
+        username = (request.POST.get('username') or '').strip()
+        password = request.POST.get('password') or ''
+        selected_role = request.POST.get('role') or ''
+        if selected_role not in dict(UserProfile.ROLE_CHOICES):
+            error = 'Choose a valid account role.'
+        elif not username or not password:
+            error = 'Username and password are required.'
+        elif CustomUser.objects.filter(username=username).exists():
+            error = 'That username is already in use.'
+        else:
+            from django.contrib.auth.password_validation import validate_password
+            try:
+                validate_password(password, user=CustomUser(username=username))
+            except ValidationError as exc:
+                error = ' '.join(exc.messages)
+            if not error:
+                user = CustomUser.objects.create_user(
+                    username=username,
+                    password=password,
+                    user_type='admin' if selected_role == UserProfile.ROLE_ADMIN else 'user',
+                )
+                user.profile.role = selected_role
+                user.profile.save(update_fields=['role'])
+                return redirect('login')
 
-        CustomUser.objects.create_user(
-            username=username,
-            password=password,
-            user_type=user_type
-        )
-
-        return redirect('login')
-
-    return render(request, 'register.html')
+    return render(request, 'register.html', {
+        'error': error,
+        'role_choices': UserProfile.ROLE_CHOICES,
+        'selected_role': selected_role,
+    })
 
 @login_required
 def dashboard(request):
+    if request.user.is_employee:
+        return redirect('employee_self_service')
     today = timezone.localdate()
     within_7_days = today + timedelta(days=5)
 
@@ -1585,16 +1779,18 @@ def dashboard(request):
     for rfq in all_rfqs:
         rfq.row_class = _get_rfq_row_alert_class(rfq)
         rfq.is_overdue = (today - rfq.mail_date).days >= 3 if rfq.mail_date else False
-        rfq_quote_nos = list(rfq.quotations.values_list('quotation_number', flat=True))
+        quotes = list(rfq.quotations.all())
+        rfq_quote_nos = [q.quotation_number for q in quotes if q.quotation_number]
         is_po_confirmed = any(q_no in confirmed_quote_set for q_no in rfq_quote_nos)
         is_quote_submitted = (
             rfq.row_class == 'table-success'
             or rfq.quotation_email_sent
-            or rfq.quotations.filter(email_sent=True).exists()
+            or any(q.email_sent for q in quotes)
             or is_po_confirmed
         )
 
         if is_quote_submitted:
+            rfq.row_class = 'table-success'
             confirmed_rfqs.append(rfq)
         elif rfq.row_class == 'table-danger':
             overdue_rfqs.append(rfq)
@@ -1735,7 +1931,124 @@ def dashboard(request):
     cust_collection_pct = _pct(float(total_cust_received_val), float(total_cust_invoice_val))
     supp_payment_pct = _pct(float(total_supp_received_val), float(total_supp_invoice_val))
 
+    ae_data = None
+    if getattr(request.user, 'role', '') == 'APP_ENGINEER':
+        from datetime import datetime, time as dt_time
+        from email_classifier.models import EmailRecord
+        week_start = today - timedelta(days=6)
+        tz = timezone.get_current_timezone()
+        today_start = timezone.make_aware(datetime.combine(today, dt_time.min), tz)
+        tomorrow_start = today_start + timedelta(days=1)
+        week_start_dt = timezone.make_aware(datetime.combine(week_start, dt_time.min), tz)
+
+        # Email stats & lists (only RFQ and PO mails for Application Engineer)
+        ae_cats = ['QUOTATION_REQUEST', 'CUSTOMER_ORDER']
+        ae_email_base = EmailRecord.objects.filter(
+            Q(final_category__in=ae_cats) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) & Q(ai_category__in=ae_cats))
+        )
+        today_emails_qs = ae_email_base.filter(received_at__gte=today_start, received_at__lt=tomorrow_start).order_by('-received_at')
+        total_emails_qs = ae_email_base.order_by('-received_at')
+        week_emails_qs = ae_email_base.filter(received_at__gte=week_start_dt)
+
+        today_email_assigned = today_emails_qs.count()
+        today_email_completed = today_emails_qs.filter(Q(is_added_to_rfq=True) | Q(is_added_to_po=True)).count()
+        week_email_assigned = week_emails_qs.count()
+        week_email_completed = week_emails_qs.filter(Q(is_added_to_rfq=True) | Q(is_added_to_po=True)).count()
+
+        # RFQ stats & lists
+        today_rfqs_qs = RFQ.objects.filter(mail_date=today).select_related('customer').order_by('-created_at')
+        total_rfqs_qs = RFQ.objects.select_related('customer').order_by('-created_at')
+        week_rfqs_qs = RFQ.objects.filter(mail_date__gte=week_start)
+
+        today_rfq_assigned = today_rfqs_qs.count()
+        today_rfq_completed = today_rfqs_qs.filter(quotation_email_sent=True).count()
+        week_rfq_assigned = week_rfqs_qs.count()
+        week_rfq_completed = week_rfqs_qs.filter(quotation_email_sent=True).count()
+
+        # DPR stats & lists
+        today_dprs_qs = DPR.objects.filter(created_at__gte=today_start, created_at__lt=tomorrow_start).select_related('customer').order_by('-created_at')
+        total_dprs_qs = DPR.objects.select_related('customer').order_by('-created_at')
+        week_dprs_qs = DPR.objects.filter(created_at__gte=week_start_dt)
+
+        today_dpr_assigned = today_dprs_qs.count()
+        today_dpr_completed = sum(
+            1 for d in today_dprs_qs
+            if d.cust_qty_ordered > 0 and d.customer_qty_delivered >= d.cust_qty_ordered
+        )
+        week_dpr_assigned = week_dprs_qs.count()
+        week_dpr_completed = sum(
+            1 for d in week_dprs_qs
+            if d.cust_qty_ordered > 0 and d.customer_qty_delivered >= d.cust_qty_ordered
+        )
+
+        ae_data = {
+            'today_emails': list(today_emails_qs[:30]),
+            'today_email_count': today_email_assigned,
+            'total_emails': list(total_emails_qs[:50]),
+            'total_email_count': total_emails_qs.count(),
+            'today_rfqs': list(today_rfqs_qs[:30]),
+            'today_rfq_count': today_rfq_assigned,
+            'total_rfqs': list(total_rfqs_qs[:50]),
+            'total_rfq_count': total_rfqs_qs.count(),
+            'today_dprs': list(today_dprs_qs[:30]),
+            'today_dpr_count': today_dpr_assigned,
+            'total_dprs': list(total_dprs_qs[:50]),
+            'total_dpr_count': total_dprs_qs.count(),
+            'perf': {
+                'today_email_assigned': today_email_assigned,
+                'today_email_completed': today_email_completed,
+                'today_email_pct': _pct(today_email_completed, today_email_assigned),
+                'week_email_assigned': week_email_assigned,
+                'week_email_completed': week_email_completed,
+                'week_email_pct': _pct(week_email_completed, week_email_assigned),
+                'today_rfq_assigned': today_rfq_assigned,
+                'today_rfq_completed': today_rfq_completed,
+                'today_rfq_pct': _pct(today_rfq_completed, today_rfq_assigned),
+                'week_rfq_assigned': week_rfq_assigned,
+                'week_rfq_completed': week_rfq_completed,
+                'week_rfq_pct': _pct(week_rfq_completed, week_rfq_assigned),
+                'today_dpr_assigned': today_dpr_assigned,
+                'today_dpr_completed': today_dpr_completed,
+                'today_dpr_pct': _pct(today_dpr_completed, today_dpr_assigned),
+                'week_dpr_assigned': week_dpr_assigned,
+                'week_dpr_completed': week_dpr_completed,
+                'week_dpr_pct': _pct(week_dpr_completed, week_dpr_assigned),
+                'today_assigned_total': today_email_assigned + today_rfq_assigned + today_dpr_assigned,
+                'today_completed_total': today_email_completed + today_rfq_completed + today_dpr_completed,
+                'today_overall_pct': _pct(today_email_completed + today_rfq_completed + today_dpr_completed, today_email_assigned + today_rfq_assigned + today_dpr_assigned),
+                'week_assigned_total': week_email_assigned + week_rfq_assigned + week_dpr_assigned,
+                'week_completed_total': week_email_completed + week_rfq_completed + week_dpr_completed,
+                'week_overall_pct': _pct(week_email_completed + week_rfq_completed + week_dpr_completed, week_email_assigned + week_rfq_assigned + week_dpr_assigned),
+            }
+        }
+
+    pending_quotation_approvals = []
+    if getattr(request.user, 'role', '') == 'ADMIN' or request.user.is_superuser:
+        try:
+            pending_quotation_approvals = list(
+                RFQ.objects
+                .filter(quotation_approval_status=RFQ.APPROVAL_PENDING)
+                .select_related('customer', 'quotation_approval_requested_by')
+                .order_by('quotation_approval_requested_at', 'id')
+            )
+            for pending_rfq in pending_quotation_approvals:
+                latest_pending_quotation = RFQQuotation.objects.filter(
+                    rfq=pending_rfq
+                ).order_by('-created_at', '-id').first()
+                pending_rfq.approval_quotation_no = (
+                    latest_pending_quotation.quotation_number if latest_pending_quotation else ''
+                )
+                pending_rfq.approval_quotation_id = (
+                    latest_pending_quotation.id if latest_pending_quotation else ''
+                )
+        except Exception:
+            pending_quotation_approvals = []
+
     return render(request, 'dashboard.html', {
+        'ae_data': ae_data,
+        'pending_quotation_approvals': pending_quotation_approvals,
+        'pending_quotation_approvals_count': len(pending_quotation_approvals),
         'total_dpr_count': total_dpr_count,
         'total_rfq_count': total_rfq_count,
         'total_customer_products': total_customer_products,
@@ -1796,17 +2109,158 @@ def dashboard(request):
     })
 
 
-@role_required('ADMIN', 'PURCHASE')
+def _to_date_obj(val):
+    """Safely converts a string, datetime, or date into a datetime.date object."""
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        val = val.strip()
+        if not val:
+            return None
+        for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d'):
+            try:
+                return datetime.strptime(val, fmt).date()
+            except (ValueError, TypeError):
+                continue
+    return None
+
+
+def _ensure_default_supplier_products(dpr):
+    """
+    Ensure default SupplierProduct records are created for a DPR if CustomerProducts exist
+    and no SupplierProducts have been configured yet.
+    """
+    products = CustomerProduct.objects.filter(dpr=dpr)
+    if not products.exists():
+        return SupplierProduct.objects.none()
+
+    existing_sps = SupplierProduct.objects.filter(
+        customer_product__dpr=dpr
+    ).select_related('customer_product', 'supplier')
+    if existing_sps.exists():
+        return existing_sps
+
+    suppliers = Supplier.objects.all()
+    if not suppliers.exists():
+        return SupplierProduct.objects.none()
+
+    customer_products = list(products)
+    product_lookup = {}
+    for product in customer_products:
+        name_key = (product.product_name or '').strip().lower()
+        type_key = (product.product_type or '').strip().lower()
+        product_lookup[(name_key, type_key)] = product.id
+        if name_key not in product_lookup:
+            product_lookup[name_key] = product.id
+
+    rfq_rate_map = {}
+    product_default_rate_map = {}
+    if dpr.customer:
+        rfq_supplier_prices = RFQSupplierPrice.objects.filter(
+            product__rfq__customer=dpr.customer
+        ).select_related('product', 'supplier').order_by('product__rfq__created_at')
+        for supplier_price in rfq_supplier_prices:
+            name_key = (supplier_price.product.product_name or '').strip().lower()
+            type_key = (supplier_price.product.product_type or '').strip().lower()
+            customer_product_id = product_lookup.get((name_key, type_key))
+            if not customer_product_id:
+                customer_product_id = product_lookup.get(name_key)
+            if not customer_product_id:
+                continue
+            rfq_rate_map.setdefault(str(customer_product_id), {})[
+                str(supplier_price.supplier_id)
+            ] = str(supplier_price.price)
+            if str(customer_product_id) not in product_default_rate_map:
+                product_default_rate_map[str(customer_product_id)] = str(supplier_price.price)
+
+        rfq_products_known = RFQProduct.objects.filter(
+            rfq__customer=dpr.customer,
+            price_known=True,
+            rate_per_unit__gt=0
+        ).order_by('rfq__created_at')
+        for rfq_product in rfq_products_known:
+            name_key = (rfq_product.product_name or '').strip().lower()
+            type_key = (rfq_product.product_type or '').strip().lower()
+            customer_product_id = product_lookup.get((name_key, type_key))
+            if not customer_product_id:
+                customer_product_id = product_lookup.get(name_key)
+            if not customer_product_id:
+                continue
+            product_default_rate_map[str(customer_product_id)] = str(rfq_product.rate_per_unit)
+
+    po_date = _to_date_obj(dpr.po_date) or timezone.localdate()
+    target_customer_date = _to_date_obj(dpr.po_validity) or po_date
+    validity_date = (target_customer_date - timedelta(days=7)) if target_customer_date else (po_date + timedelta(days=7))
+
+    for p in products:
+        p_id_str = str(p.id)
+        rates_for_prod = rfq_rate_map.get(p_id_str, {})
+        assigned_supplier = None
+        assigned_rate = Decimal('0.00')
+        if rates_for_prod:
+            for s_id_str, s_price in rates_for_prod.items():
+                assigned_supplier = suppliers.filter(id=int(s_id_str)).first()
+                if assigned_supplier:
+                    assigned_rate = Decimal(str(s_price))
+                    break
+        if not assigned_supplier:
+            assigned_supplier = suppliers.first()
+            def_rate = product_default_rate_map.get(p_id_str)
+            assigned_rate = Decimal(str(def_rate)) if def_rate else (p.rate_per_unit or Decimal('0.00'))
+
+        po_val = (p.quantity_ordered or 0) * assigned_rate
+        po_num = f'SPO-{po_date:%Y%m%d}-{dpr.id:04d}-{assigned_supplier.id:04d}' if assigned_supplier else ''
+
+        SupplierProduct.objects.create(
+            customer_product=p,
+            supplier=assigned_supplier,
+            rate_per_unit=assigned_rate,
+            po_value=po_val,
+            po_date=po_date,
+            po_validity=validity_date,
+            quantity=p.quantity_ordered or 0,
+            po_number=po_num,
+        )
+
+    supplier_orders = SupplierProduct.objects.filter(
+        customer_product__dpr=dpr
+    ).select_related('customer_product', 'supplier')
+
+    total_supplier_quantity = supplier_orders.aggregate(
+        total=Coalesce(Sum('quantity'), 0)
+    )['total']
+    if dpr.supplier_qty_ordered != total_supplier_quantity:
+        dpr.supplier_qty_ordered = total_supplier_quantity
+        dpr.save(update_fields=['supplier_qty_ordered'])
+
+    return supplier_orders
+
+
+@role_required('ADMIN', 'PURCHASE', 'APP_ENGINEER')
 def dpr_view(request):
     confirmation_filter = request.GET.get('confirmation')
     case_filter = request.GET.get('case', '')
-    dpr_queryset = DPR.objects.select_related('customer').order_by('-created_at')
+    dpr_queryset = DPR.objects.select_related('customer', 'source_email').order_by('-created_at')
     is_mail_filter = confirmation_filter == 'mail'
     if is_mail_filter:
         dpr_queryset = dpr_queryset.filter(confirmation_type__icontains='mail')
 
     dprs = list(dpr_queryset)
 
+    # Ensure default SupplierProducts are initialized FIRST for any DPRs that need them
+    dprs_needing_sp = [
+        d for d in dprs
+        if CustomerProduct.objects.filter(dpr=d).exists()
+        and not SupplierProduct.objects.filter(customer_product__dpr=d).exists()
+    ]
+    for d in dprs_needing_sp:
+        _ensure_default_supplier_products(d)
+
+    # 1. Total Customer Ordered Quantity per DPR
     customer_qty_map = {
         row['dpr_id']: row['total']
         for row in CustomerProduct.objects.values('dpr_id').annotate(
@@ -1814,10 +2268,27 @@ def dpr_view(request):
         )
     }
 
+    # 2. Total Customer Delivered Quantity per DPR
+    customer_delivered_map = {
+        row['dpr_id']: row['total']
+        for row in CustomerProduct.objects.values('dpr_id').annotate(
+            total=Coalesce(Sum('quantity_delivered'), 0)
+        )
+    }
+
+    # 3. Total Supplier Ordered Quantity per DPR
     supplier_qty_map = {
         row['customer_product__dpr_id']: row['total']
         for row in SupplierProduct.objects.values('customer_product__dpr_id').annotate(
             total=Coalesce(Sum('quantity'), 0)
+        )
+    }
+
+    # 4. Total Supplier Received Quantity per DPR
+    supplier_received_map = {
+        row['customer_product__dpr_id']: row['total']
+        for row in SupplierProduct.objects.values('customer_product__dpr_id').annotate(
+            total=Coalesce(Sum('quantity_received'), 0)
         )
     }
 
@@ -1887,9 +2358,21 @@ def dpr_view(request):
         dpr.supplier_po_links = sp_links
         dpr.total_quantity_ordered = customer_qty_map.get(dpr.id, 0)
         dpr.supplier_quantity_ordered = supplier_qty_map.get(dpr.id, 0)
+        dpr.customer_qty_delivered = customer_delivered_map.get(dpr.id, 0)
+        dpr.supplier_qty_received = supplier_received_map.get(dpr.id, 0)
+
+        fields_to_update = []
         if dpr.supplier_qty_ordered != dpr.supplier_quantity_ordered:
             dpr.supplier_qty_ordered = dpr.supplier_quantity_ordered
-            dpr.save(update_fields=['supplier_qty_ordered'])
+            fields_to_update.append('supplier_qty_ordered')
+        if dpr.supplier_qty_received != supplier_received_map.get(dpr.id, 0):
+            dpr.supplier_qty_received = supplier_received_map.get(dpr.id, 0)
+            fields_to_update.append('supplier_qty_received')
+        if dpr.customer_qty_delivered != customer_delivered_map.get(dpr.id, 0):
+            dpr.customer_qty_delivered = customer_delivered_map.get(dpr.id, 0)
+            fields_to_update.append('customer_qty_delivered')
+        if fields_to_update:
+            dpr.save(update_fields=fields_to_update)
         conf = (dpr.confirmation_type or '').lower()
         dpr.is_alert_row = (
             dpr.po_date is not None
@@ -1946,6 +2429,29 @@ def dpr_view(request):
 
     dprs.sort(key=lambda dpr: 1 if dpr.filter_state == 'completed' else 0)
 
+    # Annotate each DPR with whether it has any bunch documents attached (for Download button enable/disable)
+    from dpr.models import DPRBunchDocument as _DBD
+    dpr_ids_with_docs = set(
+        _DBD.objects.filter(dpr_id__in=[d.id for d in dprs])
+        .values_list('dpr_id', flat=True)
+        .distinct()
+    )
+    for dpr in dprs:
+        dpr.has_bunch_docs = dpr.id in dpr_ids_with_docs
+
+    today_local = timezone.localdate()
+    today_dprs = [
+        d for d in dprs
+        if d.created_at and timezone.localtime(d.created_at).date() == today_local
+    ]
+    tab_filter = (request.GET.get('tab') or 'all').strip().lower()
+    tab_counts = {
+        'all': len(dprs),
+        'today': len(today_dprs),
+    }
+    if tab_filter == 'today':
+        dprs = today_dprs
+
     return render(
         request,
         'dpr_view.html',
@@ -1953,6 +2459,8 @@ def dpr_view(request):
             'dprs': dprs,
             'is_mail_filter': is_mail_filter,
             'case_filter': case_filter,
+            'tab_filter': tab_filter,
+            'tab_counts': tab_counts,
         }
     )
 
@@ -2054,10 +2562,71 @@ def _resequence_product_type_fields(product_type):
             f.save(update_fields=['sort_order'])
 
 
+@role_required('ADMIN', 'SALES')
+def region_details(request):
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        region_id = request.POST.get('region_id')
+        name = request.POST.get('name', '').strip()
+        state_code = request.POST.get('state_code', '').strip().upper()
+
+        if action in ('add', 'edit'):
+            region = get_object_or_404(Region, pk=region_id) if region_id else None
+            if not name:
+                messages.error(request, 'Region name is required.')
+                return redirect('region_details')
+
+            duplicate = Region.objects.filter(name__iexact=name)
+            if region:
+                duplicate = duplicate.exclude(pk=region.pk)
+            if duplicate.exists():
+                messages.error(request, f'Region "{name}" already exists.')
+                return redirect('region_details')
+
+            if region:
+                if region.name != name and Customer.objects.filter(region=region.name).exists():
+                    messages.error(request, f'Cannot rename "{region.name}" because customers are using it.')
+                    return redirect('region_details')
+                region.name = name
+                region.state_code = state_code
+                region.save()
+                messages.success(request, f'Region "{name}" updated.')
+            else:
+                Region.objects.create(name=name, state_code=state_code)
+                messages.success(request, f'Region "{name}" added.')
+            return redirect('region_details')
+
+        if action == 'delete':
+            region = get_object_or_404(Region, pk=region_id)
+            if Customer.objects.filter(region=region.name).exists():
+                messages.error(request, f'Cannot delete "{region.name}" because customers are using it.')
+            else:
+                region.delete()
+                messages.success(request, f'Region "{region.name}" deleted.')
+            return redirect('region_details')
+
+    regions = list(Region.objects.all())
+    customer_counts = dict(
+        Customer.objects.exclude(Q(region__isnull=True) | Q(region=''))
+        .values_list('region')
+        .annotate(total=Count('id'))
+    )
+    for region in regions:
+        region.customer_count = customer_counts.get(region.name, 0)
+
+    return render(request, 'region_details.html', {
+        'regions': regions,
+        'region_count': len(regions),
+        'linked_customer_count': sum(customer_counts.values()),
+    })
+
+
 @role_required('ADMIN', 'PURCHASE')
 def product_type_master(request):
     if request.method == 'POST':
         action = request.POST.get('action')
+        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+
         if action == 'save_product_type':
             pt_id = request.POST.get('pt_id')
             name = request.POST.get('name', '').strip()
@@ -2072,6 +2641,8 @@ def product_type_master(request):
                 delivery_weeks = 3
 
             if not name or not code:
+                if is_ajax:
+                    return JsonResponse({'status': 'error', 'message': 'Product Type Name and Code are required.'}, status=400)
                 messages.error(request, 'Product Type Name and Code are required.')
                 return redirect('product_type_master')
 
@@ -2083,10 +2654,29 @@ def product_type_master(request):
                 pt.hsn_code = hsn_code
                 pt.default_delivery_weeks = delivery_weeks
                 pt.save()
-                messages.success(request, f'Product type "{pt.name}" updated successfully.')
+                msg = f'Product type "{pt.name}" updated successfully.'
+                messages.success(request, msg)
+                if is_ajax:
+                    return JsonResponse({
+                        'status': 'ok',
+                        'action': 'save_product_type',
+                        'is_edit': True,
+                        'message': msg,
+                        'pt': {
+                            'id': pt.id,
+                            'name': pt.name,
+                            'code': pt.code,
+                            'category': pt.category or '',
+                            'hsn': pt.hsn_code,
+                            'weeks': pt.default_delivery_weeks,
+                        }
+                    })
             else:
                 if ProductType.objects.filter(code__iexact=code).exists():
-                    messages.error(request, f'Product type code "{code}" already exists.')
+                    msg = f'Product type code "{code}" already exists.'
+                    if is_ajax:
+                        return JsonResponse({'status': 'error', 'message': msg}, status=400)
+                    messages.error(request, msg)
                     return redirect('product_type_master')
                 pt = ProductType.objects.create(
                     name=name,
@@ -2095,7 +2685,23 @@ def product_type_master(request):
                     hsn_code=hsn_code,
                     default_delivery_weeks=delivery_weeks
                 )
-                messages.success(request, f'Product type "{pt.name}" created successfully.')
+                msg = f'Product type "{pt.name}" created successfully.'
+                messages.success(request, msg)
+                if is_ajax:
+                    return JsonResponse({
+                        'status': 'ok',
+                        'action': 'save_product_type',
+                        'is_edit': False,
+                        'message': msg,
+                        'pt': {
+                            'id': pt.id,
+                            'name': pt.name,
+                            'code': pt.code,
+                            'category': pt.category or '',
+                            'hsn': pt.hsn_code,
+                            'weeks': pt.default_delivery_weeks,
+                        }
+                    })
             return redirect('product_type_master')
 
         elif action == 'seed_default_types':
@@ -2140,9 +2746,11 @@ def product_type_master(request):
                 f.depends_on_value = depends_on_value or None
                 f.sort_order = sort_order
                 f.save()
-                messages.success(request, f'Field "{f.field_label}" updated for {pt.code}.')
+                msg = f'Field "{f.field_label}" updated for {pt.code}.'
+                messages.success(request, msg)
+                is_edit = True
             else:
-                ProductTypeSpecField.objects.create(
+                f = ProductTypeSpecField.objects.create(
                     product_type=pt,
                     field_label=field_label,
                     field_key=field_key,
@@ -2154,8 +2762,33 @@ def product_type_master(request):
                     depends_on_value=depends_on_value or None,
                     sort_order=sort_order
                 )
-                messages.success(request, f'Field "{field_label}" added to {pt.code}.')
+                msg = f'Field "{field_label}" added to {pt.code}.'
+                messages.success(request, msg)
+                is_edit = False
+
             _resequence_product_type_fields(pt)
+            if is_ajax:
+                return JsonResponse({
+                    'status': 'ok',
+                    'action': 'save_spec_field',
+                    'is_edit': is_edit,
+                    'pt_id': pt.id,
+                    'pt_code': pt.code,
+                    'message': msg,
+                    'field': {
+                        'id': f.id,
+                        'field_label': f.field_label,
+                        'field_key': f.field_key,
+                        'field_type': f.field_type,
+                        'field_type_display': f.get_field_type_display(),
+                        'select_options': f.select_options or '',
+                        'is_required': f.is_required,
+                        'placeholder': f.placeholder or '',
+                        'depends_on_field': f.depends_on_field or '',
+                        'depends_on_value': f.depends_on_value or '',
+                        'sort_order': f.sort_order,
+                    }
+                })
             return redirect('product_type_master')
 
         elif action == 'delete_spec_field':
@@ -2167,7 +2800,16 @@ def product_type_master(request):
                 label = f.field_label
                 f.delete()
                 _resequence_product_type_fields(pt)
-                messages.success(request, f'Field "{label}" deleted from {pt_name}.')
+                msg = f'Field "{label}" deleted from {pt_name}.'
+                messages.success(request, msg)
+                if is_ajax:
+                    return JsonResponse({
+                        'status': 'ok',
+                        'action': 'delete_spec_field',
+                        'field_id': int(field_id),
+                        'message': msg
+                    })
+                return redirect('product_type_master')
             return redirect('product_type_master')
 
         elif action == 'toggle_status':
@@ -2176,7 +2818,17 @@ def product_type_master(request):
                 pt = get_object_or_404(ProductType, pk=int(pt_id))
                 pt.is_active = not pt.is_active
                 pt.save()
-                messages.success(request, f'Status for "{pt.name}" changed to {"Active" if pt.is_active else "Inactive"}.')
+                msg = f'Status for "{pt.name}" changed to {"Active" if pt.is_active else "Inactive"}.'
+                messages.success(request, msg)
+                if is_ajax:
+                    return JsonResponse({
+                        'status': 'ok',
+                        'action': 'toggle_status',
+                        'pt_id': pt.id,
+                        'is_active': pt.is_active,
+                        'message': msg
+                    })
+                return redirect('product_type_master')
             return redirect('product_type_master')
 
     product_types = ProductType.objects.prefetch_related('spec_fields').order_by('name')
@@ -2259,6 +2911,21 @@ def dpr_documents_download(request, dpr_id):
                 if supplier_product.po_attachment else ''
             )
 
+        # Include DPR Bunch Documents
+        for b_doc in dpr.bunch_documents.all():
+            doc_folder = {
+                'rfq_screenshot': 'rfq_screenshots',
+                'quotation': 'quotation',
+                'customer_po': 'customer_po',
+                'vendor_price': 'vendor_price_details',
+                'drawing': 'drawings',
+            }.get(b_doc.doc_type, 'bunch_documents')
+            add_file(
+                zip_file,
+                b_doc.file,
+                f'bunch_documents/{doc_folder}/{b_doc.file_name}'
+            )
+
         if not added_files:
             zip_file.writestr(
                 'README.txt',
@@ -2339,7 +3006,7 @@ def customer_po_product_details(request):
         else:
             product.generated_invoice_number = f"MES-F{product.id:04d}"
 
-        product.generated_invoices = list(product.invoices.all().order_by('id'))
+        product.generated_invoices = sorted(product.invoices.all(), key=lambda inv: inv.id)
 
     # Group products by DPR
     from collections import OrderedDict
@@ -2471,7 +3138,8 @@ def customer_product_status_update(request, product_id):
     if status in ('delivered', 'invoice_pending'):
         delivery_detail_type = request.POST.get('delivery_detail_type', '').strip()
         invoice_dc_number = request.POST.get('invoice_dc_number', '').strip()
-        invoice_dc_attachment = request.FILES.get('invoice_dc_attachment')
+        invoice_dc_attachments = request.FILES.getlist('invoice_dc_attachment')
+        invoice_dc_attachment = invoice_dc_attachments[0] if invoice_dc_attachments else request.FILES.get('invoice_dc_attachment')
         if delivery_detail_type not in ('invoice', 'dc'):
             return JsonResponse({'status': 'error', 'message': 'Delivery Detail is required'}, status=400)
         if not invoice_dc_number:
@@ -2484,7 +3152,21 @@ def customer_product_status_update(request, product_id):
         customer_product.status = 'delivered' if delivery_detail_type == 'invoice' else 'invoice_pending'
         customer_product.invoice_dc_number = invoice_dc_number
         if invoice_dc_attachment:
-            customer_product.invoice_dc_attachment = invoice_dc_attachment
+            if invoice_dc_attachments and customer_product.dpr:
+                from dpr.models import DPRBunchDocument
+                first_doc = None
+                for idc in invoice_dc_attachments:
+                    doc = DPRBunchDocument.objects.create(
+                        dpr=customer_product.dpr,
+                        doc_type='customer_po',
+                        file=idc
+                    )
+                    if not first_doc:
+                        first_doc = doc
+                if first_doc and first_doc.file:
+                    customer_product.invoice_dc_attachment.name = first_doc.file.name
+            else:
+                customer_product.invoice_dc_attachment = invoice_dc_attachment
     elif status == 'cancelled':
         customer_product.quantity_delivered = 0
         customer_product.delivery_detail_type = None
@@ -2494,7 +3176,8 @@ def customer_product_status_update(request, product_id):
         delivered_qty_raw = request.POST.get('quantity_delivered', '').strip()
         delivery_detail_type = request.POST.get('delivery_detail_type', '').strip()
         invoice_dc_number = request.POST.get('invoice_dc_number', '').strip()
-        invoice_dc_attachment = request.FILES.get('invoice_dc_attachment')
+        invoice_dc_attachments = request.FILES.getlist('invoice_dc_attachment')
+        invoice_dc_attachment = invoice_dc_attachments[0] if invoice_dc_attachments else request.FILES.get('invoice_dc_attachment')
         if not delivered_qty_raw:
             return JsonResponse({'status': 'error', 'message': 'Quantity delivered is required'}, status=400)
         try:
@@ -2518,7 +3201,21 @@ def customer_product_status_update(request, product_id):
         customer_product.delivery_detail_type = delivery_detail_type
         customer_product.invoice_dc_number = invoice_dc_number
         if invoice_dc_attachment:
-            customer_product.invoice_dc_attachment = invoice_dc_attachment
+            if invoice_dc_attachments and customer_product.dpr:
+                from dpr.models import DPRBunchDocument
+                first_doc = None
+                for idc in invoice_dc_attachments:
+                    doc = DPRBunchDocument.objects.create(
+                        dpr=customer_product.dpr,
+                        doc_type='customer_po',
+                        file=idc
+                    )
+                    if not first_doc:
+                        first_doc = doc
+                if first_doc and first_doc.file:
+                    customer_product.invoice_dc_attachment.name = first_doc.file.name
+            else:
+                customer_product.invoice_dc_attachment = invoice_dc_attachment
     else:
         customer_product.quantity_delivered = 0
         customer_product.delivery_detail_type = None
@@ -2620,10 +3317,7 @@ def supplier_po_product_details(request):
             supplier_product.status,
             supplier_product.validity_state
         )
-        supplier_product.quantity_ok = max(
-            supplier_product.quantity_received - supplier_product.quantity_not_ok,
-            0
-        )
+        supplier_product.quantity_ok = supplier_product.quantity_received
 
     return render(
         request,
@@ -2680,10 +3374,7 @@ def rework_tracking(request):
             sp.status,
             sp.validity_state
         )
-        sp.quantity_ok = max(
-            sp.quantity_received - sp.quantity_not_ok,
-            0
-        )
+        sp.quantity_ok = sp.quantity_received
         if sp.quantity_not_ok > 0 and not sp.rework_sent_date:
             sp.rework_sent_date = sp.invoice_date or today
 
@@ -3319,12 +4010,21 @@ def supplier_product_status_update(request, supplier_product_id):
                 )
             }, status=400)
 
-        if ok_quantity + not_ok_quantity > received_quantity:
+        if ok_quantity > supplier_product.quantity:
+            return JsonResponse({
+                'status': 'error',
+                'message': (
+                    'OK quantity cannot be greater than '
+                    f'ordered quantity ({supplier_product.quantity}).'
+                )
+            }, status=400)
+
+        if ok_quantity + not_ok_quantity > supplier_product.quantity:
             return JsonResponse({
                 'status': 'error',
                 'message': (
                     'OK quantity plus NOT OK quantity cannot exceed '
-                    f'received quantity ({received_quantity}).'
+                    f'ordered quantity ({supplier_product.quantity}).'
                 )
             }, status=400)
 
@@ -3336,19 +4036,19 @@ def supplier_product_status_update(request, supplier_product_id):
             }, status=400)
 
         if (
-            received_quantity == supplier_product.quantity
-            and ok_quantity == supplier_product.quantity
+            (received_quantity == supplier_product.quantity or ok_quantity == supplier_product.quantity)
             and not_ok_quantity == 0
         ):
             supplier_product.status = 'delivered'
-        elif received_quantity > 0:
+        elif received_quantity > 0 or ok_quantity > 0 or not_ok_quantity > 0:
             supplier_product.status = 'partially_delivered'
         else:
             supplier_product.status = None
 
         supplier_invoice_number = request.POST.get('supplier_invoice_number', '').strip() or None
         supplier_bill_amount_raw = request.POST.get('supplier_bill_amount', '').strip()
-        bill_attachment = request.FILES.get('bill_attachment')
+        bill_attachments = request.FILES.getlist('bill_attachment')
+        bill_attachment = bill_attachments[0] if bill_attachments else request.FILES.get('bill_attachment')
 
         if 'supplier_invoice_number' in request.POST:
             if not supplier_invoice_number:
@@ -3394,7 +4094,21 @@ def supplier_product_status_update(request, supplier_product_id):
             update_fields.append('supplier_bill_amount')
 
         if bill_attachment:
-            supplier_product.bill_attachment = bill_attachment
+            if bill_attachments and supplier_product.customer_product and supplier_product.customer_product.dpr:
+                from dpr.models import DPRBunchDocument
+                first_doc = None
+                for bf in bill_attachments:
+                    doc = DPRBunchDocument.objects.create(
+                        dpr=supplier_product.customer_product.dpr,
+                        doc_type='vendor_price',
+                        file=bf
+                    )
+                    if not first_doc:
+                        first_doc = doc
+                if first_doc and first_doc.file:
+                    supplier_product.bill_attachment.name = first_doc.file.name
+            else:
+                supplier_product.bill_attachment = bill_attachment
             update_fields.append('bill_attachment')
 
         if received_quantity > 0 and not supplier_product.invoice_date:
@@ -3529,7 +4243,7 @@ def customer_order_edit(request, dpr_id):
         customer_id = request.POST.get('customer')
         customer = Customer.objects.get(id=customer_id)
         region = request.POST.get('region')
-        if region in ('Chennai', 'Hosur') and customer.region != region:
+        if region in ('Chennai', 'Hosur', 'Coimbatore') and customer.region != region:
             customer.region = region
             customer.save(update_fields=['region'])
 
@@ -3589,15 +4303,26 @@ def customer_order_edit(request, dpr_id):
         dpr.confirmation_type = confirmation_type
         dpr.po_number = po_number
         dpr.po_value = request.POST.get('po_value') or None
-        dpr.po_validity = request.POST.get('po_validity') or None
-        dpr.po_date = request.POST.get('po_date') or None
-        dpr.po_attachment = request.FILES.get('po_attachment') or dpr.po_attachment
+        dpr.po_validity = _to_date_obj(request.POST.get('po_validity'))
+        dpr.po_date = _to_date_obj(request.POST.get('po_date'))
+        po_attachments = request.FILES.getlist('po_attachment')
+        if po_attachments:
+            from dpr.models import DPRBunchDocument
+            first_doc = None
+            for pa in po_attachments:
+                doc = DPRBunchDocument.objects.create(dpr=dpr, doc_type='customer_po', file=pa)
+                if not first_doc:
+                    first_doc = doc
+            if first_doc and first_doc.file:
+                dpr.po_attachment.name = first_doc.file.name
+        elif request.FILES.get('po_attachment'):
+            dpr.po_attachment = request.FILES.get('po_attachment')
 
         # Handle PO confirmation date for Customer PO
         if confirmation_type == 'Customer PO':
             po_confirmation_date = request.POST.get('po_confirmation_date', '').strip()
             if po_confirmation_date:
-                dpr.po_confirmation_date = po_confirmation_date
+                dpr.po_confirmation_date = _to_date_obj(po_confirmation_date)
             elif not dpr.po_date:
                 # If no po_date exists and no confirmation date provided, set to today
                 dpr.po_confirmation_date = timezone.localdate()
@@ -3638,7 +4363,8 @@ def customer_order_edit(request, dpr_id):
                 mes_value = Decimal('0.00')
 
             remarks = remarks_list[i] if i < len(remarks_list) else None
-            attachment = request.FILES.get(f'product_attachment_{i}')
+            prod_attachments = request.FILES.getlist(f'product_attachment_{i}')
+            attachment = prod_attachments[0] if prod_attachments else request.FILES.get(f'product_attachment_{i}')
             existing_attachment = request.POST.get(f'existing_attachment_{i}', '')
             if not attachment and existing_attachment:
                 attachment = existing_attachment
@@ -3646,7 +4372,15 @@ def customer_order_edit(request, dpr_id):
             spec_raw = specs_list[i] if i < len(specs_list) else ''
             spec_dict = _normalize_product_specifications(spec_raw)
 
-            CustomerProduct.objects.create(
+            first_doc = None
+            if prod_attachments:
+                from dpr.models import DPRBunchDocument
+                for pa in prod_attachments:
+                    doc = DPRBunchDocument.objects.create(dpr=dpr, doc_type='drawing', file=pa)
+                    if not first_doc:
+                        first_doc = doc
+
+            cust_prod = CustomerProduct.objects.create(
                 dpr=dpr,
                 product_name=product_name,
                 product_type=product_types[i] if i < len(product_types) else None,
@@ -3657,8 +4391,11 @@ def customer_order_edit(request, dpr_id):
                 value=value,
                 mes_value=mes_value,
                 remarks=remarks,
-                attachment=attachment
+                attachment=None if (first_doc and first_doc.file) else attachment
             )
+            if first_doc and first_doc.file:
+                cust_prod.attachment.name = first_doc.file.name
+                cust_prod.save(update_fields=['attachment'])
 
         total_value = CustomerProduct.objects.filter(dpr=dpr).aggregate(
             total=Coalesce(Sum('value'), Decimal('0.00'))
@@ -3667,6 +4404,8 @@ def customer_order_edit(request, dpr_id):
         dpr.po_value = total_value
         dpr.cust_qty_ordered = total_products
         dpr.save(update_fields=['po_value', 'cust_qty_ordered'])
+
+        _ensure_default_supplier_products(dpr)
 
         messages.success(request, 'DPR updated successfully')
         if request.POST.get('save_action') == 'supplier_order':
@@ -3696,7 +4435,7 @@ def dpr_supplier(request, dpr_id):
     from products.models import SupplierProduct
 
     products = CustomerProduct.objects.filter(dpr=dpr)
-    suppliers = Supplier.objects.all()
+    suppliers_qs = Supplier.objects.order_by('supplier_name')
     total_customer_quantity = products.aggregate(
         total=Coalesce(Sum('quantity_ordered'), 0)
     )['total']
@@ -3716,6 +4455,8 @@ def dpr_supplier(request, dpr_id):
 
     rfq_rate_map = {}
     product_default_rate_map = {}
+    rfq_requested_supplier_ids = set()
+    rfq_quoted_supplier_ids = set()
     rfq_supplier_prices = RFQSupplierPrice.objects.filter(
         product__rfq__customer=dpr.customer
     ).select_related('product', 'supplier').order_by('product__rfq__created_at')
@@ -3727,12 +4468,46 @@ def dpr_supplier(request, dpr_id):
             customer_product_id = product_lookup.get(name_key)
         if not customer_product_id:
             continue
+        rfq_quoted_supplier_ids.add(supplier_price.supplier_id)
         rfq_rate_map.setdefault(str(customer_product_id), {})[
             str(supplier_price.supplier_id)
         ] = str(supplier_price.price)
         # Use the first supplier price as the default rate for the product
         if str(customer_product_id) not in product_default_rate_map:
             product_default_rate_map[str(customer_product_id)] = str(supplier_price.price)
+
+    # Identify suppliers selected in RFQ for price request mail (unknown/requested price)
+    rfq_products_all = RFQProduct.objects.filter(
+        rfq__customer=dpr.customer
+    ).select_related('supplier').prefetch_related('suppliers')
+    for rfq_prod in rfq_products_all:
+        name_key = (rfq_prod.product_name or '').strip().lower()
+        type_key = (rfq_prod.product_type or '').strip().lower()
+        customer_product_id = product_lookup.get((name_key, type_key)) or product_lookup.get(name_key)
+        if not customer_product_id:
+            continue
+        if rfq_prod.supplier_id:
+            rfq_requested_supplier_ids.add(rfq_prod.supplier_id)
+        for req_sup in rfq_prod.suppliers.all():
+            rfq_requested_supplier_ids.add(req_sup.id)
+
+    direct_selected_supplier_ids = {sp.supplier_id for sp in supplier_orders if sp.supplier_id}
+
+    suppliers = list(suppliers_qs)
+    for s in suppliers:
+        if s.id in rfq_requested_supplier_ids:
+            s.rfq_status_text = "Price Request Mail Sent"
+            s._sort_rank = 0
+        elif s.id in rfq_quoted_supplier_ids:
+            s.rfq_status_text = "Selected in RFQ"
+            s._sort_rank = 1
+        elif s.id in direct_selected_supplier_ids:
+            s.rfq_status_text = "Selected Directly"
+            s._sort_rank = 2
+        else:
+            s.rfq_status_text = ""
+            s._sort_rank = 3
+    suppliers.sort(key=lambda s: (s._sort_rank, (s.supplier_name or '').lower()))
 
     # Also check known-price RFQ products (rate_per_unit > 0) as default rates
     rfq_products_known = RFQProduct.objects.filter(
@@ -3751,45 +4526,8 @@ def dpr_supplier(request, dpr_id):
         # Known-price products override the supplier-price default
         product_default_rate_map[str(customer_product_id)] = str(rfq_product.rate_per_unit)
 
-    if not supplier_orders.exists() and products.exists() and request.method == 'GET':
-        from datetime import timedelta
-        po_date = timezone.localdate()
-        target_customer_date = dpr.po_validity or dpr.po_date
-        validity_date = (target_customer_date - timedelta(days=7)) if target_customer_date else (po_date + timedelta(days=7))
-
-        for p in products:
-            p_id_str = str(p.id)
-            rates_for_prod = rfq_rate_map.get(p_id_str, {})
-            assigned_supplier = None
-            assigned_rate = Decimal('0.00')
-            if rates_for_prod:
-                for s_id_str, s_price in rates_for_prod.items():
-                    assigned_supplier = suppliers.filter(id=int(s_id_str)).first()
-                    if assigned_supplier:
-                        assigned_rate = Decimal(str(s_price))
-                        break
-            if not assigned_supplier:
-                assigned_supplier = suppliers.first()
-                def_rate = product_default_rate_map.get(p_id_str)
-                assigned_rate = Decimal(str(def_rate)) if def_rate else (p.rate_per_unit or Decimal('0.00'))
-
-            po_val = (p.quantity_ordered or 0) * assigned_rate
-            po_num = f'SPO-{po_date:%Y%m%d}-{dpr.id:04d}-{assigned_supplier.id:04d}' if assigned_supplier else ''
-
-            SupplierProduct.objects.create(
-                customer_product=p,
-                supplier=assigned_supplier,
-                rate_per_unit=assigned_rate,
-                po_value=po_val,
-                po_date=po_date,
-                po_validity=validity_date,
-                quantity=p.quantity_ordered or 0,
-                po_number=po_num,
-            )
-
-        supplier_orders = SupplierProduct.objects.filter(
-            customer_product__dpr=dpr
-        ).select_related('customer_product', 'supplier')
+    if not supplier_orders.exists() and products.exists():
+        supplier_orders = _ensure_default_supplier_products(dpr)
 
     total_supplier_quantity = supplier_orders.aggregate(
         total=Coalesce(Sum('quantity'), 0)
@@ -3804,7 +4542,6 @@ def dpr_supplier(request, dpr_id):
     )
 
     if request.method == 'GET' and request.GET.get('po_generated') == '1':
-        from django.contrib import messages
         messages.success(request, 'Supplier orders updated and PO generated successfully.')
 
     if request.method == 'POST':
@@ -3893,14 +4630,18 @@ def dpr_supplier(request, dpr_id):
                     from datetime import datetime
                     sp_val_dt = datetime.strptime(po_validities[i], '%Y-%m-%d').date()
                     today = timezone.localdate()
-                    if sp_val_dt < today:
-                        messages.error(
-                            request,
-                            f"Supplier PO validity in row {i + 1} ({sp_val_dt.strftime('%d-%m-%Y')}) cannot be in the past (Today is {today.strftime('%d-%m-%Y')})."
-                        )
-                        return redirect('dpr_supplier', dpr_id=dpr.id)
+                    target_customer_date = _to_date_obj(dpr.po_validity) or _to_date_obj(dpr.po_date)
 
-                    target_customer_date = dpr.po_validity or dpr.po_date
+                    # Check 1: Cannot be in the past (only enforced if customer PO date is today/future or not set)
+                    if not target_customer_date or target_customer_date >= today:
+                        if sp_val_dt < today:
+                            messages.error(
+                                request,
+                                f"Supplier PO validity in row {i + 1} ({sp_val_dt.strftime('%d-%m-%Y')}) cannot be in the past (Today is {today.strftime('%d-%m-%Y')})."
+                            )
+                            return redirect('dpr_supplier', dpr_id=dpr.id)
+
+                    # Check 2: Must be earlier than Customer PO date
                     if target_customer_date and sp_val_dt >= target_customer_date:
                         messages.error(
                             request,
@@ -4033,13 +4774,26 @@ def dpr_supplier(request, dpr_id):
     # po_prepared is True only when at least one supplier order had its PO PDF generated
     po_prepared = any(sp.po_pdf_generated for sp in supplier_orders)
 
-    target_customer_date = dpr.po_validity or dpr.po_date
+    target_customer_date = _to_date_obj(dpr.po_validity) or _to_date_obj(dpr.po_date)
     default_supplier_validity = (target_customer_date - timedelta(days=7)) if target_customer_date else (timezone.localdate() + timedelta(days=7))
+
+    for p in products:
+        p.item_description = _get_customer_product_item_description(p, dpr)
+
+    for sp in supplier_orders:
+        if sp.customer_product:
+            sp.customer_product.item_description = getattr(sp.customer_product, 'item_description', None) or _get_customer_product_item_description(sp.customer_product, dpr)
+
+    product_desc_map = {
+        str(p.id): getattr(p, 'item_description', '')
+        for p in products
+    }
 
     today = timezone.localdate()
     context = {
         'dpr': dpr,
         'products': products,
+        'product_desc_map': product_desc_map,
         'suppliers': suppliers,
         'supplier_orders': supplier_orders,
         'total_customer_quantity': total_customer_quantity,
@@ -4077,6 +4831,45 @@ def dpr_status_update(request, dpr_id):
     return JsonResponse({'status': 'ok'})
 
 
+def delete_dpr(request, dpr_id):
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Invalid request method.'}, status=405)
+    try:
+        dpr = DPR.objects.get(pk=dpr_id)
+        is_completed = (
+            dpr.total_quantity_ordered > 0
+            and dpr.total_quantity_ordered == dpr.customer_qty_delivered
+            and dpr.supplier_quantity_ordered == dpr.supplier_qty_received
+        )
+        if is_completed:
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', ''):
+                return JsonResponse({'status': 'error', 'message': 'Completed DPR records cannot be deleted.'}, status=400)
+            messages.error(request, 'Completed DPR records cannot be deleted.')
+            return redirect('dpr_view')
+        serial_no = dpr.serial_number or f'DPR-{dpr.id}'
+        from products.models import CustomerProduct, SupplierProduct, CustomerInvoice
+        from dpr.models import DPRBunchDocument
+        SupplierProduct.objects.filter(customer_product__dpr=dpr).delete()
+        CustomerInvoice.objects.filter(customer_product__dpr=dpr).delete()
+        CustomerProduct.objects.filter(dpr=dpr).delete()
+        DPRBunchDocument.objects.filter(dpr=dpr).delete()
+        dpr.delete()
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', ''):
+            return JsonResponse({'status': 'success', 'message': f'{serial_no} deleted successfully.'})
+        messages.success(request, f'{serial_no} deleted successfully.')
+        return redirect('dpr_view')
+    except DPR.DoesNotExist:
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', ''):
+            return JsonResponse({'status': 'error', 'message': 'DPR not found.'}, status=404)
+        messages.error(request, 'DPR not found.')
+        return redirect('dpr_view')
+    except Exception as e:
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', ''):
+            return JsonResponse({'status': 'error', 'message': f'Error deleting DPR: {str(e)}'}, status=500)
+        messages.error(request, f'Error deleting DPR: {e}')
+        return redirect('dpr_view')
+
+
 def _validate_master_phone(phone_number):
     if phone_number and not re.fullmatch(r'\d{10}', phone_number):
         return 'Enter a valid 10-digit mobile number.'
@@ -4084,9 +4877,28 @@ def _validate_master_phone(phone_number):
 
 
 def _validate_customer_region(region):
-    if region not in ('Chennai', 'Hosur'):
+    if not region or not Region.objects.filter(name__iexact=region).exists():
         return 'Region is required.'
     return None
+
+
+def _preserve_customer_form_draft(request, customer_name, region, email, phone_number, user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms):
+    try:
+        request.session['cust_form_draft'] = {
+            'customer_name': customer_name,
+            'region': region,
+            'email': email,
+            'phone_number': phone_number,
+            'user_detail_ids': [str(uid) for uid in user_ids],
+            'contact_person': contact_person,
+            'address': address,
+            'gstin': gstin,
+            'state_code': state_code,
+            'is_sez': is_sez,
+            'payment_terms': payment_terms,
+        }
+    except Exception:
+        pass
 
 
 @role_required('ADMIN', 'SALES')
@@ -4099,32 +4911,68 @@ def customer_details(request):
         region = request.POST.get('region', '').strip()
         email = request.POST.get('email', '').strip()
         phone_number = request.POST.get('phone_number', '').strip()
-        user_detail_id = request.POST.get('user_detail_id')
-        ud = UserDetail.objects.filter(pk=user_detail_id).first() if user_detail_id else None
-        contact_person = ud.user_name if ud else request.POST.get('contact_person', '').strip()
-        contact_number = ud.user_number if ud else request.POST.get('contact_number', '').strip()
-        user_mail_id = ud.user_mail_id if ud else request.POST.get('user_mail_id', '').strip()
+
+        # Handle multiple user selection
+        raw_user_ids = request.POST.getlist('user_detail_ids') or request.POST.getlist('user_detail_id')
+        if not raw_user_ids:
+            single_val = request.POST.get('user_detail_ids') or request.POST.get('user_detail_id', '')
+            if single_val:
+                raw_user_ids = [x.strip() for x in str(single_val).split(',') if x.strip()]
+
+        valid_user_ids = []
+        for uid in raw_user_ids:
+            if isinstance(uid, str) and ',' in uid:
+                for part in uid.split(','):
+                    if part.strip().isdigit():
+                        valid_user_ids.append(int(part.strip()))
+            elif str(uid).isdigit():
+                valid_user_ids.append(int(uid))
+
+        seen = set()
+        deduped_user_ids = []
+        for uid in valid_user_ids:
+            if uid not in seen:
+                seen.add(uid)
+                deduped_user_ids.append(uid)
+
+        selected_users = list(UserDetail.objects.filter(pk__in=deduped_user_ids))
+        users_by_id = {u.id: u for u in selected_users}
+        selected_users = [users_by_id[uid] for uid in deduped_user_ids if uid in users_by_id]
+
+        ud = selected_users[0] if selected_users else None
+        contact_person = ', '.join([u.user_name for u in selected_users]) if selected_users else request.POST.get('contact_person', '').strip()
+        contact_number = ', '.join([u.user_number for u in selected_users if u.user_number]) if selected_users else request.POST.get('contact_number', '').strip()
+        user_mail_id = ', '.join([u.user_mail_id for u in selected_users if u.user_mail_id]) if selected_users else request.POST.get('user_mail_id', '').strip()
+
         address = request.POST.get('address', '').strip()
         gstin = request.POST.get('gstin', '').strip().upper()
         state_code = request.POST.get('state_code', '').strip().upper()
+        if not state_code and region in ('Chennai', 'Hosur', 'Coimbatore'):
+            state_code = '33'
         is_sez = 'Yes' if request.POST.get('is_sez', '').strip().lower() == 'yes' else 'No'
         payment_terms = request.POST.get('payment_terms', '').strip()
-
 
         if action in ('add', 'edit'):
             if not customer_name:
                 messages.error(request, 'Customer Name is required.')
+                if action == 'add':
+                    _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
+                return redirect('customer_details')
+            if not selected_users and not contact_person:
+                messages.error(request, 'User Details is mandatory. Please select at least one user.')
+                if action == 'add':
+                    _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
                 return redirect('customer_details')
             if action == 'add':
-                if not user_detail_id and not contact_person:
-                    messages.error(request, 'User Details is required.')
-                    return redirect('customer_details')
                 if not state_code:
                     messages.error(request, 'State Code is required.')
+                    _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
                     return redirect('customer_details')
             region_error = _validate_customer_region(region)
             if region_error:
                 messages.error(request, region_error)
+                if action == 'add':
+                    _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
                 return redirect('customer_details')
             if email:
                 emails_list = [e.strip() for e in re.split(r'[,;\s]+', email) if e.strip()]
@@ -4133,29 +4981,51 @@ def customer_details(request):
                         validate_email(em)
                     except ValidationError:
                         messages.error(request, f'Enter a valid customer email address ("{em}" is invalid).')
+                        if action == 'add':
+                            _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
                         return redirect('customer_details')
                 email = ', '.join(emails_list)
+
+            # Sanitize phone number (strip spaces/dashes, clean 91 or leading 0 if 10-digit)
+            if phone_number:
+                digits_only = re.sub(r'\D', '', phone_number)
+                if digits_only.startswith('91') and len(digits_only) == 12:
+                    digits_only = digits_only[2:]
+                elif digits_only.startswith('0') and len(digits_only) == 11:
+                    digits_only = digits_only[1:]
+                if len(digits_only) == 10:
+                    phone_number = digits_only
             phone_error = _validate_master_phone(phone_number)
             if phone_error:
                 messages.error(request, phone_error)
+                if action == 'add':
+                    _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
                 return redirect('customer_details')
 
         if action == 'add':
-            new_customer = Customer.objects.create(
-                customer_name=customer_name,
-                region=region,
-                email=email or None,
-                phone_number=phone_number or None,
-                user_detail=ud,
-                contact_person=contact_person or None,
-                contact_number=contact_number or None,
-                user_mail_id=user_mail_id or None,
-                address=address or None,
-                gstin=gstin or None,
-                state_code=state_code or None,
-                is_sez=is_sez,
-                payment_terms=payment_terms or None
-            )
+            try:
+                new_customer = Customer.objects.create(
+                    customer_name=customer_name,
+                    region=region,
+                    email=email or None,
+                    phone_number=phone_number or None,
+                    user_detail=ud,
+                    contact_person=contact_person or None,
+                    contact_number=contact_number or None,
+                    user_mail_id=user_mail_id or None,
+                    address=address or None,
+                    gstin=gstin or None,
+                    state_code=state_code or None,
+                    is_sez=is_sez,
+                    payment_terms=payment_terms or None
+                )
+                if selected_users:
+                    new_customer.user_details.set(selected_users)
+            except Exception as e:
+                messages.error(request, f'Could not add customer: {str(e)}')
+                _preserve_customer_form_draft(request, customer_name, region, email, phone_number, deduped_user_ids, contact_person, address, gstin, state_code, is_sez, payment_terms)
+                return redirect('customer_details')
+
             from_email_id = request.POST.get('from_email_id', '').strip()
             mail_date_param = request.POST.get('mail_date_param', '').strip()
             enquiry_details_param = request.POST.get('enquiry_details_param', '').strip()
@@ -4204,8 +5074,12 @@ def customer_details(request):
             customer.state_code = state_code or customer.state_code or None
             customer.is_sez = is_sez
             customer.payment_terms = payment_terms or None
-            customer.save(update_fields=['customer_name', 'region', 'email', 'phone_number', 'user_detail', 'contact_person', 'contact_number', 'user_mail_id', 'address', 'gstin', 'state_code', 'is_sez', 'payment_terms'])
-            messages.success(request, 'Customer updated successfully.')
+            try:
+                customer.save(update_fields=['customer_name', 'region', 'email', 'phone_number', 'user_detail', 'contact_person', 'contact_number', 'user_mail_id', 'address', 'gstin', 'state_code', 'is_sez', 'payment_terms'])
+                customer.user_details.set(selected_users)
+                messages.success(request, 'Customer updated successfully.')
+            except Exception as e:
+                messages.error(request, f'Could not update customer: {str(e)}')
         elif action == 'delete':
             try:
                 customer = Customer.objects.get(pk=customer_id)
@@ -4222,24 +5096,43 @@ def customer_details(request):
         return redirect('customer_details')
 
     search_query = request.GET.get('search', '').strip()
-    customers = Customer.objects.select_related('user_detail').order_by('customer_name')
+    customers = Customer.objects.select_related('user_detail').prefetch_related('user_details').order_by('customer_name')
     if search_query:
-        customers = customers.filter(
+        q_filter = (
             Q(customer_name__icontains=search_query) |
             Q(contact_person__icontains=search_query) |
-            Q(user_detail__user_name__icontains=search_query)
+            Q(user_detail__user_name__icontains=search_query) |
+            Q(user_details__user_name__icontains=search_query)
         )
+        if '@' in search_query or search_query.endswith('.com') or search_query.endswith('.in'):
+            q_filter |= Q(email__icontains=search_query)
+        clean_digits = search_query.replace('+', '').replace('-', '').replace(' ', '')
+        if clean_digits.isdigit() and len(clean_digits) >= 3:
+            q_filter |= Q(phone_number__icontains=clean_digits)
+        customers = customers.filter(q_filter).distinct()
+
+    draft = request.session.pop('cust_form_draft', {}) or {}
+    prefill_user_ids = draft.get('user_detail_ids') or []
+    if not prefill_user_ids and request.GET.get('selected_user_id'):
+        prefill_user_ids = [request.GET.get('selected_user_id').strip()]
+    elif not prefill_user_ids and request.GET.get('user_detail_id'):
+        prefill_user_ids = [request.GET.get('user_detail_id').strip()]
 
     prefill_data = {
-        'customer_name': request.GET.get('customer_name', '').strip(),
-        'region': request.GET.get('region', '').strip(),
-        'email': request.GET.get('email', '').strip(),
-        'phone_number': request.GET.get('phone_number', '').strip(),
-        'user_detail_id': request.GET.get('selected_user_id', '').strip() or request.GET.get('user_detail_id', '').strip(),
-        'contact_person': request.GET.get('contact_person', '').strip(),
+        'customer_name': draft.get('customer_name') or request.GET.get('customer_name', '').strip(),
+        'region': draft.get('region') or request.GET.get('region', '').strip(),
+        'email': draft.get('email') or request.GET.get('email', '').strip(),
+        'phone_number': draft.get('phone_number') or request.GET.get('phone_number', '').strip(),
+        'user_detail_id': prefill_user_ids[0] if prefill_user_ids else '',
+        'user_detail_ids': prefill_user_ids,
+        'contact_person': draft.get('contact_person') or request.GET.get('contact_person', '').strip(),
         'contact_number': request.GET.get('contact_number', '').strip(),
         'user_mail_id': request.GET.get('user_mail_id', '').strip(),
-        'state_code': request.GET.get('state_code', '').strip() or ('33' if request.GET.get('region', '').strip() in ('Chennai', 'Hosur') else ''),
+        'address': draft.get('address') or '',
+        'gstin': draft.get('gstin') or '',
+        'state_code': draft.get('state_code') or request.GET.get('state_code', '').strip() or ('33' if (draft.get('region') or request.GET.get('region', '').strip()) in ('Chennai', 'Hosur') else ''),
+        'is_sez': draft.get('is_sez') or 'No',
+        'payment_terms': draft.get('payment_terms') or '',
         'from_email_id': request.GET.get('from_email_id', '').strip(),
         'mail_date_param': request.GET.get('mail_date_param', '').strip(),
         'enquiry_details_param': request.GET.get('enquiry_details_param', '').strip(),
@@ -4251,15 +5144,249 @@ def customer_details(request):
         'product_specifications_param': request.GET.get('product_specifications_param', '').strip(),
     }
 
+    region_names = list(Region.objects.order_by('name').values_list('name', flat=True))
+    used_region_names = set(
+        Customer.objects.exclude(Q(region__isnull=True) | Q(region='')).values_list('region', flat=True)
+    )
+    region_options = region_names + sorted(r for r in used_region_names if r not in region_names)
+
     return render(request, 'customer_details.html', {
         'customers': customers,
         'user_details_list': user_details_list,
         'search_query': search_query,
-        'prefill_data': prefill_data
+        'prefill_data': prefill_data,
+        'region_options': region_options
     })
 
 
+def _build_customer_master_pdf(customers):
+    import os
+    from io import BytesIO
+    from xml.sax.saxutils import escape as xml_escape
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+
+    class NumberedLandscapeCanvas(canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.pages = []
+
+        def showPage(self):
+            self.pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            page_count = len(self.pages)
+            for page in self.pages:
+                self.__dict__.update(page)
+                self.saveState()
+                self.setFont('Helvetica-Bold', 8)
+                self.setFillColor(colors.HexColor('#1f3a60'))
+                self.drawString(10 * mm, self._pagesize[1] - 8 * mm, "METROLOGY ENGINEERING SOLUTIONS — CUSTOMER MASTER DETAILS")
+                self.setFont('Helvetica', 7.5)
+                self.setFillColor(colors.HexColor('#555555'))
+                self.drawRightString(self._pagesize[0] - 10 * mm, self._pagesize[1] - 8 * mm, f"Export Date: {timezone.now().strftime('%d-%b-%Y %I:%M %p')}")
+                self.setLineWidth(0.5)
+                self.setStrokeColor(colors.HexColor('#cccccc'))
+                self.line(10 * mm, self._pagesize[1] - 9.5 * mm, self._pagesize[0] - 10 * mm, self._pagesize[1] - 9.5 * mm)
+
+                # Footer
+                self.line(10 * mm, 9.5 * mm, self._pagesize[0] - 10 * mm, 9.5 * mm)
+                self.setFont('Helvetica', 7.5)
+                self.setFillColor(colors.HexColor('#555555'))
+                self.drawString(10 * mm, 6 * mm, "Confidential — MES Internal Master Records")
+                self.drawRightString(self._pagesize[0] - 10 * mm, 6 * mm, f"Page {self._pageNumber} of {page_count}")
+                self.restoreState()
+                super().showPage()
+            super().save()
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        leftMargin=10 * mm,
+        rightMargin=10 * mm,
+        topMargin=13 * mm,
+        bottomMargin=13 * mm,
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=13, leading=16, textColor=colors.HexColor('#0f2d59')
+    )
+    subtitle_style = ParagraphStyle(
+        'DocSubtitle', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8, leading=10, textColor=colors.HexColor('#555555')
+    )
+    th_style = ParagraphStyle(
+        'TableHeader', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, textColor=colors.white, alignment=1
+    )
+    cell_style = ParagraphStyle(
+        'TableCell', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=6.8, leading=8.5, textColor=colors.HexColor('#222222')
+    )
+    cell_center = ParagraphStyle(
+        'TableCellCenter', parent=cell_style, alignment=1
+    )
+
+    def safe(val):
+        return xml_escape(str(val or '-').strip())
+
+    story = [
+        Paragraph("Customer Master Details Export", title_style),
+        Paragraph(f"Total Records: {len(customers)} &nbsp;&bull;&nbsp; Generated on: {timezone.now().strftime('%d-%b-%Y %I:%M %p')}", subtitle_style),
+        Spacer(1, 3 * mm),
+    ]
+
+    col_widths = [8 * mm, 38 * mm, 15 * mm, 36 * mm, 45 * mm, 30 * mm, 10 * mm, 17 * mm, 56 * mm, 22 * mm]
+    table_data = [[
+        Paragraph("S.No", th_style),
+        Paragraph("Customer Name", th_style),
+        Paragraph("Region", th_style),
+        Paragraph("User / Contact", th_style),
+        Paragraph("Email &amp; Phone", th_style),
+        Paragraph("GSTIN / State", th_style),
+        Paragraph("SEZ", th_style),
+        Paragraph("Payment Terms", th_style),
+        Paragraph("Registered Address", th_style),
+        Paragraph("Created At", th_style),
+    ]]
+
+    for idx, c in enumerate(customers, 1):
+        u_list = [f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name for u in c.users_list]
+        users_str = ', '.join(u_list) if u_list else (c.contact_person or '-')
+
+        contact_parts = []
+        if c.email:
+            contact_parts.append(f"<b>E:</b> {safe(c.email)}")
+        if c.phone_number:
+            contact_parts.append(f"<b>P:</b> {safe(c.phone_number)}")
+        email_phone = '<br/>'.join(contact_parts) if contact_parts else '-'
+
+        tax_parts = []
+        if c.gstin:
+            tax_parts.append(f"<b>GSTIN:</b> {safe(c.gstin)}")
+        if c.state_code:
+            tax_parts.append(f"<b>State:</b> {safe(c.state_code)}")
+        tax_info = '<br/>'.join(tax_parts) if tax_parts else '-'
+
+        pay_str = f"{c.payment_terms} Days" if (c.payment_terms and str(c.payment_terms).strip()) else '-'
+        created_str = c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '-'
+
+        table_data.append([
+            Paragraph(str(idx), cell_center),
+            Paragraph(f"<b>{safe(c.customer_name)}</b>", cell_style),
+            Paragraph(safe(c.region), cell_center),
+            Paragraph(safe(users_str), cell_style),
+            Paragraph(email_phone, cell_style),
+            Paragraph(tax_info, cell_style),
+            Paragraph(safe(c.is_sez), cell_center),
+            Paragraph(safe(pay_str), cell_center),
+            Paragraph(safe(c.address), cell_style),
+            Paragraph(safe(created_str), cell_center),
+        ])
+
+    table = Table(table_data, colWidths=col_widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1f3a60')),
+        ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#d0d7de')),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 3),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafd')]),
+    ]))
+    story.append(table)
+
+    doc.build(story, canvasmaker=NumberedLandscapeCanvas)
+    buffer.seek(0)
+
+    timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Customer_Master_Details_{timestamp}.pdf"'
+    return response
+
+
 @role_required('ADMIN', 'SALES')
+def export_customer_master(request):
+    import csv
+    format_type = request.GET.get('format', 'csv').lower()
+    search_query = request.GET.get('search', '').strip()
+
+    customers = Customer.objects.select_related('user_detail').prefetch_related('user_details').order_by('customer_name')
+    if search_query:
+        q_filter = (
+            Q(customer_name__icontains=search_query) |
+            Q(contact_person__icontains=search_query) |
+            Q(user_detail__user_name__icontains=search_query) |
+            Q(user_details__user_name__icontains=search_query) |
+            Q(region__icontains=search_query)
+        )
+        if '@' in search_query or search_query.endswith('.com') or search_query.endswith('.in'):
+            q_filter |= Q(email__icontains=search_query)
+        clean_digits = search_query.replace('+', '').replace('-', '').replace(' ', '')
+        if clean_digits.isdigit() and len(clean_digits) >= 3:
+            q_filter |= Q(phone_number__icontains=clean_digits)
+        customers = customers.filter(q_filter).distinct()
+
+    if format_type == 'pdf':
+        return _build_customer_master_pdf(customers)
+
+    timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+    response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
+    response['Content-Disposition'] = f'attachment; filename="Customer_Master_Details_{timestamp}.csv"'
+
+    writer = csv.writer(response)
+    writer.writerow([
+        'S.No',
+        'Customer Name',
+        'Region',
+        'Email',
+        'Phone Number',
+        'User Details (Contact Persons)',
+        'GSTIN',
+        'State Code',
+        'SEZ',
+        'Payment Terms (Days)',
+        'Address',
+        'Created At'
+    ])
+
+    for idx, c in enumerate(customers, 1):
+        u_list = [f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name for u in c.users_list]
+        users_str = ', '.join(u_list) if u_list else (c.contact_person or '-')
+
+        payment_terms_val = (c.payment_terms or '').strip()
+        payment_terms_str = f"{payment_terms_val} Days" if payment_terms_val else '-'
+        created_at_str = c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '-'
+
+        writer.writerow([
+            idx,
+            c.customer_name or '-',
+            c.region or '-',
+            c.email or '-',
+            c.phone_number or '-',
+            users_str,
+            c.gstin or '-',
+            c.state_code or '-',
+            c.is_sez or 'No',
+            payment_terms_str,
+            (c.address or '-').replace('\r\n', ' ').replace('\n', ' '),
+            created_at_str
+        ])
+
+    return response
+
+
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def rfq_details(request):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -4268,7 +5395,8 @@ def rfq_details(request):
         customer_id = request.POST.get('customer_id', '').strip()
         enquiry_details = request.POST.get('enquiry_details', '').strip()
         remarks = request.POST.get('remarks', '').strip()
-        attachment = request.FILES.get('attachment')
+        attachments = request.FILES.getlist('attachment')
+        attachment = attachments[0] if attachments else request.FILES.get('attachment')
         product_names = request.POST.getlist('product_name[]')
         product_ids = request.POST.getlist('product_id[]')
         product_types = request.POST.getlist('product_type[]')
@@ -4282,7 +5410,8 @@ def rfq_details(request):
         supplier_email_cc = request.POST.get('supplier_email_cc', '').strip().lower()
         supplier_email_subject = request.POST.get('supplier_email_subject', '').strip()
         supplier_email_body = request.POST.get('supplier_email_body', '').strip()
-        supplier_email_attachment = request.FILES.get('supplier_email_attachment')
+        supplier_email_attachments = request.FILES.getlist('supplier_email_attachment')
+        supplier_email_attachment = supplier_email_attachments if supplier_email_attachments else request.FILES.get('supplier_email_attachment')
         has_unknown_price = any(val == 'no' for val in price_known_values)
         target_supplier_id = request.POST.get('target_supplier_id', '').strip()
         target_supplier_ids = [s.strip() for s in target_supplier_id.split(',') if s.strip()] if target_supplier_id else None
@@ -4457,56 +5586,117 @@ def rfq_details(request):
         if action == 'add':
             from_email_id = request.POST.get('from_email_id', '').strip()
             source_email_obj = None
-            if from_email_id and from_email_id.isdigit():
+            source_email_objs = []
+            if from_email_id:
                 from email_classifier.models import EmailRecord
-                source_email_obj = EmailRecord.objects.filter(pk=int(from_email_id)).first()
+                email_id_list = [int(x.strip()) for x in re.split(r'[,; ]+', from_email_id) if x.strip().isdigit()]
+                if email_id_list:
+                    source_email_objs = list(EmailRecord.objects.filter(pk__in=email_id_list))
+                    source_email_obj = source_email_objs[0] if source_email_objs else None
 
-            with transaction.atomic():
-                rfq = RFQ.objects.create(
-                    mail_date=mail_date,
-                    customer=customer,
-                    enquiry_details=enquiry_details,
-                    remarks=remarks or None,
-                    attachment=attachment,
-                    source_email=source_email_obj
+            from django.db import IntegrityError
+            from django.urls import reverse
+            try:
+                with transaction.atomic():
+                    rfq = RFQ.objects.create(
+                        mail_date=mail_date,
+                        customer=customer,
+                        enquiry_details=enquiry_details,
+                        remarks=remarks or None,
+                        attachment=None,
+                        source_email=source_email_obj,
+                        quotation_sub_category=(source_email_obj.quotation_sub_category if source_email_obj else '')
+                    )
+                    from rfq.models import RFQAttachment
+                    first_saved_att = None
+                    if attachments:
+                        for att_file in attachments:
+                            r_att = RFQAttachment.objects.create(rfq=rfq, file=att_file)
+                            if not first_saved_att:
+                                first_saved_att = r_att
+                    elif attachment:
+                        first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=attachment)
+
+                    if first_saved_att and first_saved_att.file:
+                        rfq.attachment.name = first_saved_att.file.name
+                        rfq.save(update_fields=['attachment'])
+                    if source_email_objs:
+                        for s_obj in source_email_objs:
+                            s_obj.is_added_to_rfq = True
+                            s_obj.save(update_fields=['is_added_to_rfq'])
+
+                            # Convert / Link each EmailRecord into RFQEmailMessage for this RFQ
+                            msg_id = s_obj.imap_uid or f"<er-{s_obj.id}@inbox>"
+                            if not msg_id.startswith('<'):
+                                msg_id = f"<{msg_id}>"
+                            if not RFQEmailMessage.objects.filter(message_id=msg_id).exists():
+                                RFQEmailMessage.objects.create(
+                                    rfq=rfq,
+                                    message_id=msg_id,
+                                    sender=s_obj.sender or (rfq.customer.email if rfq.customer else 'Unknown'),
+                                    recipients=settings.DEFAULT_FROM_EMAIL,
+                                    subject=s_obj.subject or f"Enquiry - {rfq.rfq_no}",
+                                    body=s_obj.body or rfq.enquiry_details,
+                                    direction='IN',
+                                    sent_at=s_obj.received_at or rfq.created_at
+                                )
+                    for product_row in product_rows:
+                        selected_suppliers = product_row.pop('suppliers', [])
+                        supplier_prices = product_row.pop('supplier_prices', [])
+                        product_row.pop('id', None)
+                        rfq_product = RFQProduct.objects.create(rfq=rfq, **product_row)
+                        if selected_suppliers:
+                            rfq_product.suppliers.set(selected_suppliers)
+                        RFQSupplierPrice.objects.bulk_create([
+                            RFQSupplierPrice(
+                                product=rfq_product,
+                                supplier_id=price_row['supplier_id'],
+                                price=price_row['price'],
+                                value=price_row['value']
+                            )
+                            for price_row in supplier_prices
+                        ])
+                        product_row['suppliers'] = selected_suppliers
+                        product_row['supplier_prices'] = supplier_prices
+            except IntegrityError:
+                restore_draft = {
+                    'mail_date': str(mail_date),
+                    'region': getattr(customer, 'region', '') or '',
+                    'customer_id': str(customer.id) if customer else '',
+                    'customer_users': request.POST.get('customer_users', ''),
+                    'customer_user_ids': request.POST.get('customer_user_ids', ''),
+                    'enquiry_details': enquiry_details,
+                    'remarks': remarks,
+                    'from_email_id': from_email_id,
+                    'products': [
+                        {
+                            'product_name': pr['product_name'],
+                            'product_type': pr['product_type'] or '',
+                            'price_known': 'yes' if pr['price_known'] else 'no',
+                            'quantity': pr['quantity'],
+                            'unit': pr['unit'],
+                            'rate_per_unit': str(pr['rate_per_unit']),
+                            'remarks': pr['remarks'] or '',
+                            'product_specifications': pr['product_specifications'],
+                            'supplier_prices': [
+                                {
+                                    'supplier_id': str(sp['supplier_id']),
+                                    'price': str(sp['price']),
+                                    'value': str(sp['value']),
+                                }
+                                for sp in pr.get('supplier_prices', [])
+                            ],
+                            'suppliers': [str(s.id) for s in pr.get('suppliers', [])],
+                        }
+                        for pr in product_rows
+                    ],
+                }
+                request.session['rfq_concurrency_restore'] = json.dumps(restore_draft)
+                messages.warning(
+                    request,
+                    'Another user submitted an RFQ at the exact same time. Your entered details have been preserved—please click "+ Add RFQ" again to submit.'
                 )
-                if source_email_obj:
-                    source_email_obj.is_added_to_rfq = True
-                    source_email_obj.save(update_fields=['is_added_to_rfq'])
-
-                    # Convert / Link this EmailRecord into RFQEmailMessage for this RFQ
-                    msg_id = source_email_obj.imap_uid or f"<er-{source_email_obj.id}@inbox>"
-                    if not msg_id.startswith('<'):
-                        msg_id = f"<{msg_id}>"
-                    if not RFQEmailMessage.objects.filter(message_id=msg_id).exists():
-                        RFQEmailMessage.objects.create(
-                            rfq=rfq,
-                            message_id=msg_id,
-                            sender=source_email_obj.sender or (rfq.customer.email if rfq.customer else 'Unknown'),
-                            recipients=settings.DEFAULT_FROM_EMAIL,
-                            subject=source_email_obj.subject or f"Enquiry - {rfq.rfq_no}",
-                            body=source_email_obj.body or rfq.enquiry_details,
-                            direction='IN',
-                            sent_at=source_email_obj.received_at or rfq.created_at
-                        )
-                for product_row in product_rows:
-                    selected_suppliers = product_row.pop('suppliers', [])
-                    supplier_prices = product_row.pop('supplier_prices', [])
-                    product_row.pop('id', None)
-                    rfq_product = RFQProduct.objects.create(rfq=rfq, **product_row)
-                    if selected_suppliers:
-                        rfq_product.suppliers.set(selected_suppliers)
-                    RFQSupplierPrice.objects.bulk_create([
-                        RFQSupplierPrice(
-                            product=rfq_product,
-                            supplier_id=price_row['supplier_id'],
-                            price=price_row['price'],
-                            value=price_row['value']
-                        )
-                        for price_row in supplier_prices
-                    ])
-                    product_row['suppliers'] = selected_suppliers
-                    product_row['supplier_prices'] = supplier_prices
+                return redirect(f"{reverse('rfq_details')}?restore_draft=1")
             if send_supplier_email:
                 subject_to_send = supplier_email_subject
                 if '{rfq_no}' in subject_to_send:
@@ -4546,9 +5736,20 @@ def rfq_details(request):
                 'enquiry_details',
                 'remarks',
             ]
-            if attachment:
-                rfq.attachment = attachment
-                update_fields.append('attachment')
+            from rfq.models import RFQAttachment
+            first_saved_att = None
+            if attachments:
+                for att_file in attachments:
+                    r_att = RFQAttachment.objects.create(rfq=rfq, file=att_file)
+                    if not first_saved_att:
+                        first_saved_att = r_att
+            elif attachment:
+                first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=attachment)
+
+            if first_saved_att and first_saved_att.file and not rfq.attachment:
+                rfq.attachment.name = first_saved_att.file.name
+                if 'attachment' not in update_fields:
+                    update_fields.append('attachment')
             with transaction.atomic():
                 rfq.save(update_fields=update_fields)
 
@@ -4639,10 +5840,19 @@ def rfq_details(request):
             except RFQ.DoesNotExist:
                 raise Http404
 
+            if (getattr(request.user, 'role', '') == 'APP_ENGINEER'
+                    and not rfq.is_quotation_approved):
+                messages.error(
+                    request,
+                    'The quotation must be approved by the admin before the mail can be sent.'
+                )
+                return redirect('rfq_details')
+
             customer_email = request.POST.get('customer_email', '').strip()
             quotation_email_subject = request.POST.get('quotation_email_subject', '').strip()
             quotation_email_body = request.POST.get('quotation_email_body', '').strip()
-            quotation_attachment = request.FILES.get('quotation_email_attachment')
+            quotation_attachments = request.FILES.getlist('quotation_email_attachment')
+            quotation_attachment = quotation_attachments[0] if quotation_attachments else request.FILES.get('quotation_email_attachment')
             quotation_product_ids = request.POST.getlist('quotation_product_ids')
             quotation_supplier_price_ids = request.POST.getlist('quotation_supplier_price_ids')
             mes_rates = request.POST.getlist('mes_rates')
@@ -4664,14 +5874,24 @@ def rfq_details(request):
                 for email in re.split(r'[;,]', customer_email)
                 if email.strip()
             ]
+            cc_emails = [
+                email.strip()
+                for email in re.split(r'[;,]', request.POST.get('cc_emails', ''))
+                if email.strip()
+            ]
+            bcc_emails = [
+                email.strip()
+                for email in re.split(r'[;,]', request.POST.get('bcc_emails', ''))
+                if email.strip()
+            ]
             if not customer_emails:
                 messages.error(request, 'Customer email is required to send quotation email.')
                 return redirect('rfq_details')
-            for email_address in customer_emails:
+            for email_address in customer_emails + cc_emails + bcc_emails:
                 try:
                     validate_email(email_address)
                 except ValidationError:
-                    messages.error(request, f'Enter a valid customer email address: {email_address}')
+                    messages.error(request, f'Enter a valid email address: {email_address}')
                     return redirect('rfq_details')
             if not quotation_email_subject or not quotation_email_body:
                 messages.error(request, 'Email subject and body are required.')
@@ -4690,14 +5910,16 @@ def rfq_details(request):
                     messages.error(request, 'Select valid RFQ products or supplier prices for quotation attachment.')
                     return redirect('rfq_details')
 
-            if not quotation_products and not quotation_attachment:
+            selected_quotation_id = request.POST.get('selected_quotation_id', '').strip()
+
+            if not quotation_products and not quotation_attachments and not quotation_attachment and not (selected_quotation_id and selected_quotation_id.isdigit()):
                 messages.error(request, 'Select products to auto-attach quotation or upload an attachment.')
                 return redirect('rfq_details')
 
             # Quotation Email Validation: Check if all selected products have finalized prices
             # A product has a known price if: price_known=True AND value > 0
             # This validation is applied before generating PDF or sending email
-            if quotation_products:
+            if quotation_products and not selected_quotation_id:
                 invalid_products = [
                     p for p in quotation_products
                     if not p.price_known or not p.value or p.value == 0
@@ -4712,7 +5934,7 @@ def rfq_details(request):
 
             try:
                 attachments_to_send = []
-                selected_quotation_id = request.POST.get('selected_quotation_id', '').strip()
+                quotation_record = None
                 if selected_quotation_id and selected_quotation_id.isdigit():
                     existing_q = RFQQuotation.objects.filter(rfq=rfq, id=int(selected_quotation_id)).first()
                     if existing_q:
@@ -4722,6 +5944,12 @@ def rfq_details(request):
                         pdf_buffer = _build_rfq_quotation_pdf(rfq, prods, quote_no=quote_no)
                         filename = f"{quote_no.replace('/', '_')}.pdf"
                         attachments_to_send.append((filename, pdf_buffer.getvalue(), 'application/pdf'))
+                        if not quotation_products:
+                            quotation_products = prods
+                        if not quotation_product_ids_to_mark:
+                            quotation_product_ids_to_mark = [str(getattr(p, 'id', '')) for p in prods if getattr(p, 'id', None)]
+                            if not quotation_product_ids_to_mark:
+                                quotation_product_ids_to_mark = [str(p.id) for p in rfq.products.all() if p.price_known and p.value > 0]
                 elif quotation_products:
                     # Check if there is an unsent quotation record prepared for this exact selection
                     quotation_record = _find_latest_matching_quotation(
@@ -4759,7 +5987,14 @@ def rfq_details(request):
 
                     filename = f"{quote_no.replace('/', '_')}.pdf"
                     attachments_to_send.append((filename, pdf_buffer.getvalue(), 'application/pdf'))
-                if quotation_attachment:
+                if quotation_attachments:
+                    for q_att in quotation_attachments:
+                        attachments_to_send.append((
+                            q_att.name,
+                            q_att.read(),
+                            getattr(q_att, 'content_type', None) or 'application/octet-stream'
+                        ))
+                elif quotation_attachment:
                     attachments_to_send.append((
                         quotation_attachment.name,
                         quotation_attachment.read(),
@@ -4771,6 +6006,8 @@ def rfq_details(request):
                     subject=quotation_email_subject,
                     body=quotation_email_body,
                     to_emails=customer_emails,
+                    cc_emails=cc_emails,
+                    bcc_emails=bcc_emails,
                     attachments=attachments_to_send
                 )
 
@@ -4783,15 +6020,19 @@ def rfq_details(request):
                                 quotation_email_sent=True,
                                 quotation_prepared=True
                             )
-                    RFQProduct.objects.filter(
-                        rfq=rfq,
-                        id__in=quotation_product_ids_to_mark
-                    ).update(quotation_email_sent=True, quotation_prepared=True)
+                    if quotation_product_ids_to_mark:
+                        RFQProduct.objects.filter(
+                            rfq=rfq,
+                            id__in=quotation_product_ids_to_mark
+                        ).update(quotation_email_sent=True, quotation_prepared=True)
 
-                    if quotation_record:
-                        quotation_record.email_sent = True
+                if quotation_record:
+                    quotation_record.email_sent = True
+                    if not selected_quotation_id and quotation_products:
                         quotation_record.products_snapshot = _serialize_quotation_products(quotation_products)
                         quotation_record.save(update_fields=['email_sent', 'products_snapshot', 'updated_at'])
+                    else:
+                        quotation_record.save(update_fields=['email_sent', 'updated_at'])
 
                 rfq.email_sent_date = timezone.now()
                 rfq.quotation_due_date = timezone.localdate() + timedelta(days=3)
@@ -4799,7 +6040,7 @@ def rfq_details(request):
                 rfq.quotation_email_sent = not RFQProduct.objects.filter(
                     rfq=rfq,
                     quotation_email_sent=False
-                ).exists()
+                ).exists() or bool(quotation_record and quotation_record.email_sent)
                 rfq.save(update_fields=['email_sent_date', 'quotation_due_date', 'quotation_prepared', 'quotation_email_sent'])
 
                 messages.success(request, f"Quotation email sent to {', '.join(customer_emails)}.")
@@ -4816,7 +6057,18 @@ def rfq_details(request):
         return redirect('rfq_details')
 
     status_filter = request.GET.get('status', 'all')
-    all_rfqs = list(RFQ.objects.select_related('customer').prefetch_related('products__suppliers', 'products__supplier_prices__supplier', 'quotations').order_by('-created_at', '-id'))
+    all_rfqs = list(
+        RFQ.objects
+        .select_related('customer__user_detail')
+        .prefetch_related(
+            'customer__user_details',
+            'products__suppliers',
+            'products__supplier_prices__supplier',
+            'quotations',
+            'email_messages'
+        )
+        .order_by('-created_at', '-id')
+    )
     
     confirmed_dprs = list(DPR.objects.exclude(po_attachment='').exclude(po_attachment__isnull=True).values_list('quotation_number', flat=True))
     confirmed_quote_set = set()
@@ -4831,35 +6083,70 @@ def rfq_details(request):
     overdue_rfqs = []
 
     for rfq in all_rfqs:
+        quotes = list(rfq.quotations.all())
+        quotes_asc = sorted(quotes, key=lambda q: (q.created_at or timezone.now(), q.id))
+        quotes_desc = sorted(quotes, key=lambda q: (q.created_at or timezone.now(), q.id), reverse=True)
+        latest_quotation = quotes_desc[0] if quotes_desc else None
+
+        rfq.quotation_records_display = quotes_asc
+        rfq.quotation_no_display = latest_quotation.quotation_number if latest_quotation else '-'
+
+        rfq_quote_nos = [q.quotation_number for q in quotes if q.quotation_number]
+        is_po_confirmed = any(q_no in confirmed_quote_set for q_no in rfq_quote_nos)
+        has_email_sent_quote = any(q.email_sent for q in quotes)
+        products = list(rfq.products.all())
+
+        out_messages = [m for m in rfq.email_messages.all() if getattr(m, 'direction', '') == 'OUT']
+        if not has_email_sent_quote and out_messages and quotes:
+            if latest_quotation and not latest_quotation.email_sent:
+                latest_quotation.email_sent = True
+                RFQQuotation.objects.filter(id=latest_quotation.id).update(email_sent=True)
+            has_email_sent_quote = True
+
+        if has_email_sent_quote or rfq.quotation_email_sent or (out_messages and quotes):
+            for q in quotes:
+                if q.email_sent and q.products_snapshot:
+                    snap_ids = [str(item.get('product_id')) for item in q.products_snapshot if item.get('product_id')]
+                    if snap_ids:
+                        for p in products:
+                            if str(p.id) in snap_ids and not p.quotation_email_sent:
+                                p.quotation_email_sent = True
+                                RFQProduct.objects.filter(id=p.id).update(quotation_email_sent=True, quotation_prepared=True)
+                    else:
+                        for p in products:
+                            if p.price_known and p.value > 0 and not p.quotation_email_sent:
+                                p.quotation_email_sent = True
+                                RFQProduct.objects.filter(id=p.id).update(quotation_email_sent=True, quotation_prepared=True)
+            if not rfq.quotation_email_sent:
+                rfq.quotation_email_sent = True
+                RFQ.objects.filter(id=rfq.id).update(quotation_email_sent=True)
+            if not rfq.email_sent_date and out_messages:
+                rfq.email_sent_date = out_messages[0].sent_at
+                RFQ.objects.filter(id=rfq.id).update(email_sent_date=rfq.email_sent_date)
+
         rfq.row_class = _get_rfq_row_alert_class(rfq)
         rfq.is_overdue = (today - rfq.mail_date).days >= 3 if rfq.mail_date else False
-        rfq.quotation_prepared = rfq.quotation_prepared or rfq.quotations.exists() or any(p.quotation_prepared or p.quotation_email_sent for p in rfq.products.all())
 
-        rfq.quotation_records_display = list(rfq.quotations.order_by('created_at', 'id'))
-        latest_quotation = rfq.quotations.order_by('-created_at', '-id').first()
-        if latest_quotation:
-            rfq.quotation_no_display = latest_quotation.quotation_number
-        else:
-            rfq.quotation_no_display = '-'
+        rfq.quotation_prepared = rfq.quotation_prepared or bool(quotes) or any(p.quotation_prepared or p.quotation_email_sent for p in products)
 
-        rfq_quote_nos = list(rfq.quotations.values_list('quotation_number', flat=True))
-        is_po_confirmed = any(q_no in confirmed_quote_set for q_no in rfq_quote_nos)
         is_quote_submitted = (
             rfq.row_class == 'table-success'
             or rfq.quotation_email_sent
-            or rfq.quotations.filter(email_sent=True).exists()
+            or has_email_sent_quote
             or is_po_confirmed
         )
 
-        rfq.has_prices = any(p.price_known and p.value and p.value > 0 for p in rfq.products.all())
+        rfq.has_prices = any(p.price_known and p.value and p.value > 0 for p in products)
         rfq.has_sent_email = (
             bool(rfq.email_sent_date)
             or rfq.quotation_email_sent
-            or rfq.quotations.filter(email_sent=True).exists()
-            or any(p.quotation_email_sent for p in rfq.products.all())
+            or has_email_sent_quote
+            or any(p.quotation_email_sent for p in products)
         )
+        rfq.email_count = len(list(rfq.email_messages.all()))
 
         if is_quote_submitted:
+            rfq.row_class = 'table-success'
             rfq.order_status = 'confirmed'
             confirmed_rfqs.append(rfq)
         elif rfq.row_class == 'table-danger':
@@ -4882,7 +6169,15 @@ def rfq_details(request):
     confirmed_rfqs.sort(key=_rfq_color_rank)
     overdue_rfqs.sort(key=_rfq_color_rank)
 
-    if status_filter == 'pending':
+    today_local = timezone.localdate()
+    today_rfqs = [
+        r for r in all_rfqs
+        if r.created_at and timezone.localtime(r.created_at).date() == today_local
+    ]
+
+    if status_filter == 'today':
+        rfqs_to_display = today_rfqs
+    elif status_filter == 'pending':
         rfqs_to_display = pending_rfqs
     elif status_filter == 'confirmed':
         rfqs_to_display = confirmed_rfqs
@@ -4891,48 +6186,76 @@ def rfq_details(request):
     else:
         rfqs_to_display = all_rfqs
 
+    rfq_id_filter = request.GET.get('rfq_id', '').strip()
+    if rfq_id_filter.isdigit():
+        rfqs_to_display = [r for r in all_rfqs if r.id == int(rfq_id_filter)]
+
     tab_counts = {
         'all': len(all_rfqs),
+        'today': len(today_rfqs),
         'pending': len(pending_rfqs),
         'confirmed': len(confirmed_rfqs),
         'overdue': len(overdue_rfqs),
     }
 
     rfq_payloads = []
+    cached_next_quote_no = _get_next_mes_quote_base_no()
     for rfq in rfqs_to_display:
         row_class = rfq.row_class
-        latest_quotation = rfq.quotations.order_by('-created_at', '-id').first()
+        quotes = list(rfq.quotations.all())
+        quotes_desc = sorted(quotes, key=lambda q: (q.created_at or timezone.now(), q.id), reverse=True)
+        latest_quotation = quotes_desc[0] if quotes_desc else None
+        customer = rfq.customer
+        customer_users_str = ''
+        if customer:
+            customer_users_str = ', '.join([
+                f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name
+                for u in customer.users_list
+            ])
+
+        default_quote_no = latest_quotation.quotation_number if latest_quotation else cached_next_quote_no
+
         rfq_payloads.append({
             'id': rfq.id,
             'rfq_no': rfq.rfq_no,
             'quotation_no': rfq.quotation_no_display,
-            'default_quotation_no': latest_quotation.quotation_number if latest_quotation else _get_mes_quote_no(rfq),
+            'default_quotation_no': default_quote_no,
             'mail_date': rfq.mail_date.strftime('%Y-%m-%d') if rfq.mail_date else '',
             'customer_id': rfq.customer_id,
-            'customer_name': rfq.customer.customer_name,
-            'customer_user_detail_id': getattr(rfq.customer, 'user_detail_id', '') or '',
-            'customer_contact_person': getattr(rfq.customer, 'kind_attention_display', '') or getattr(rfq.customer, 'contact_person', '') or '',
-            'customer_contact_number': getattr(rfq.customer, 'contact_number', '') or '',
-            'customer_user_mail_id': getattr(rfq.customer, 'user_mail_id', '') or '',
-            'customer_address': rfq.customer.address or '',
-            'customer_gstin': rfq.customer.gstin or '',
-            'customer_phone': rfq.customer.phone_number or '',
-            'customer_region': rfq.customer.region or '',
-            'customer_email': rfq.customer.email or '',
-            'customer_payment_terms': getattr(rfq.customer, 'payment_terms', '') or '',
+            'customer_name': customer.customer_name if customer else '',
+            'customer_user_detail_id': getattr(customer, 'user_detail_id', '') or '',
+            'customer_user_ids': [u.id for u in customer.users_list] if customer else [],
+            'customer_contact_person': getattr(customer, 'kind_attention_display', '') or getattr(customer, 'contact_person', '') or '',
+            'customer_contact_number': getattr(customer, 'contact_number', '') or '',
+            'customer_user_mail_id': getattr(customer, 'user_mail_id', '') or '',
+            'customer_address': customer.address if customer else '',
+            'customer_users': customer_users_str,
+            'customer_gstin': customer.gstin if customer else '',
+            'customer_phone': customer.phone_number if customer else '',
+            'customer_region': customer.region if customer else '',
+            'customer_email': customer.email if customer else '',
+            'customer_payment_terms': getattr(customer, 'payment_terms', '') or '',
             'enquiry_details': rfq.enquiry_details,
             'remarks': rfq.remarks or '',
             'attachment_url': rfq.attachment.url if rfq.attachment else '',
             'attachment_name': rfq.attachment.name.split('/')[-1] if rfq.attachment else '',
+            'attachments': [
+                {
+                    'id': getattr(att, 'id', 0) or 0,
+                    'url': att.file.url if hasattr(att, 'file') and att.file else (att.url if hasattr(att, 'url') else ''),
+                    'name': getattr(att, 'file_name', '') or (att.file.name.split('/')[-1] if hasattr(att, 'file') and att.file else '')
+                }
+                for att in rfq.all_attachments
+            ],
             'has_sent_email': rfq.has_sent_email,
             'has_prices': rfq.has_prices,
-            'row_class': row_class,  # Row highlighting class for color-based alerts
+            'row_class': row_class,
             'latest_quotation_snapshot': latest_quotation.products_snapshot if latest_quotation else None,
             'latest_quotation_terms': (
                 next(
-                    (p.get('custom_terms') for p in (rfq.quotations.order_by('-created_at', '-id').first().products_snapshot or []) if isinstance(p, dict) and p.get('custom_terms')),
+                    (p.get('custom_terms') for p in (latest_quotation.products_snapshot or []) if isinstance(p, dict) and p.get('custom_terms')),
                     []
-                ) if rfq.quotations.exists() and rfq.quotations.order_by('-created_at', '-id').first().products_snapshot else []
+                ) if latest_quotation and latest_quotation.products_snapshot else []
             ),
             'quotation_records': [
                 {
@@ -4944,8 +6267,8 @@ def rfq_details(request):
                     'download_url': f"/rfq/{rfq.id}/quotation/download/?quotation_id={q.id}",
                     'products_snapshot': q.products_snapshot,
                 }
-                for q in rfq.quotations.order_by('-created_at', '-id')
-            ] if hasattr(rfq, 'quotations') else [],
+                for q in quotes_desc
+            ],
             'products': [
                 {
                     'id': product.id,
@@ -4956,7 +6279,7 @@ def rfq_details(request):
                     'quotation_email_sent': product.quotation_email_sent,
                     'quotation_prepared': product.quotation_prepared,
                     'supplier_id': product.supplier_id,
-                    'supplier_ids': list(product.suppliers.values_list('id', flat=True)),
+                    'supplier_ids': [s.id for s in product.suppliers.all()],
                     'supplier_prices': [
                         {
                             'id': supplier_price.id,
@@ -4976,19 +6299,51 @@ def rfq_details(request):
                 for product in rfq.products.all()
             ],
         })
-    customers = Customer.objects.order_by('customer_name')
+    customers = list(Customer.objects.select_related('user_detail').prefetch_related('user_details').order_by('customer_name'))
+    for c in customers:
+        u_list = []
+        for u in c.users_list:
+            display = f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name
+            u_list.append({
+                'id': u.id,
+                'name': u.user_name,
+                'designation': u.user_designation or '',
+                'display': display
+            })
+        if not u_list and c.contact_person:
+            u_list.append({
+                'id': '',
+                'name': c.contact_person,
+                'designation': '',
+                'display': c.contact_person
+            })
+        c.users_data_json = json.dumps(u_list)
+        c.users_display_str = ', '.join([u['display'] for u in u_list])
     suppliers = Supplier.objects.order_by('supplier_name')
     last_rfq = RFQ.objects.order_by('-id').first()
     next_rfq_id = (last_rfq.id + 1) if last_rfq else 1
     next_rfq_no = f"RFQ-{timezone.now().year}-{next_rfq_id:04d}"
 
     from_email_id = request.GET.get('from_email_id', '').strip()
-    if from_email_id and from_email_id.isdigit():
-        email_prefill_products_json = request.session.pop(f'email_products_{from_email_id}', None) or request.session.pop('email_prefill_products_json', '')
+    if from_email_id:
+        email_prefill_products_json = (
+            request.session.pop(f'email_products_{from_email_id}', None)
+            or request.session.pop('email_prefill_products_json', '')
+        )
+        if not email_prefill_products_json:
+            # Check individual IDs if comma-separated
+            for sub_id in [x.strip() for x in from_email_id.split(',') if x.strip().isdigit()]:
+                email_prefill_products_json = request.session.pop(f'email_products_{sub_id}', None)
+                if email_prefill_products_json:
+                    break
     else:
         email_prefill_products_json = request.session.get('email_prefill_products_json', '')
 
-    active_pts = list(ProductType.objects.filter(is_active=True).prefetch_related('spec_fields').order_by('name'))
+    active_pts = list(
+        ProductType.objects.filter(is_active=True)
+        .prefetch_related(Prefetch('spec_fields', queryset=ProductTypeSpecField.objects.order_by('sort_order', 'id')))
+        .order_by('name')
+    )
     existing_codes = {pt.code for pt in active_pts}
     product_type_choices = [(pt.code, pt.name if pt.name else pt.code) for pt in active_pts]
     for code, label in CustomerProduct.PRODUCT_TYPE_CHOICES:
@@ -4997,9 +6352,8 @@ def rfq_details(request):
 
     product_types_specs_data = {}
     for pt in active_pts:
-        fields = []
-        for f in pt.spec_fields.all().order_by('sort_order', 'id'):
-            fields.append({
+        fields = [
+            {
                 'id': f.id,
                 'label': f.field_label,
                 'key': f.field_key or f.field_label,
@@ -5011,7 +6365,9 @@ def rfq_details(request):
                 'depends_on_field': f.depends_on_field or '',
                 'depends_on_value': f.depends_on_value or '',
                 'sort_order': f.sort_order,
-            })
+            }
+            for f in pt.spec_fields.all()
+        ]
         pt_dict = {
             'id': pt.id,
             'name': pt.name,
@@ -5039,10 +6395,11 @@ def rfq_details(request):
         'tab_counts': tab_counts,
         'next_rfq_no': next_rfq_no,
         'email_prefill_products_json': email_prefill_products_json,
+        'rfq_concurrency_restore_json': request.session.pop('rfq_concurrency_restore', ''),
     })
 
 
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def rfq_quotation_download(request, rfq_id):
     try:
         rfq = RFQ.objects.select_related('customer').get(pk=rfq_id)
@@ -5121,7 +6478,10 @@ def rfq_quotation_download(request, rfq_id):
         rfq, product_ids, supplier_price_ids, mes_rates=mes_rates, delivery_weeks=delivery_weeks, installation_charge=installation_charge
     )
     if not products:
-        messages.error(request, 'Select at least one product to prepare quotation.')
+        err_msg = 'Select at least one product to prepare quotation.'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': err_msg}, status=400)
+        messages.error(request, err_msg)
         return redirect('rfq_details')
 
     # Quotation Validation: Check if all selected products have finalized prices
@@ -5132,10 +6492,10 @@ def rfq_quotation_download(request, rfq_id):
     ]
 
     if invalid_products:
-        messages.error(
-            request,
-            'Cannot prepare quotation because one or more selected products do not have a finalized price.'
-        )
+        err_msg = 'Cannot prepare quotation because one or more selected products do not have a finalized price.'
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'error': err_msg}, status=400)
+        messages.error(request, err_msg)
         return redirect('rfq_details')
 
     custom_terms = (
@@ -5179,7 +6539,24 @@ def rfq_quotation_download(request, rfq_id):
             id__in=quotation_product_ids_to_mark
         ).update(quotation_prepared=True)
         rfq.quotation_prepared = True
-        rfq.save(update_fields=['quotation_prepared'])
+        update_fields = ['quotation_prepared']
+        # A newly prepared / revised quotation always needs a fresh admin approval.
+        if getattr(request.user, 'role', '') == 'APP_ENGINEER' and rfq.quotation_approval_status != RFQ.APPROVAL_NONE:
+            rfq.quotation_approval_status = RFQ.APPROVAL_NONE
+            rfq.quotation_approval_requested_at = None
+            rfq.quotation_approval_requested_by = None
+            rfq.quotation_approval_decided_at = None
+            rfq.quotation_approval_decided_by = None
+            rfq.quotation_approval_remarks = None
+            update_fields += [
+                'quotation_approval_status',
+                'quotation_approval_requested_at',
+                'quotation_approval_requested_by',
+                'quotation_approval_decided_at',
+                'quotation_approval_decided_by',
+                'quotation_approval_remarks',
+            ]
+        rfq.save(update_fields=update_fields)
     response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
     if quotation_record:
         response['X-Quotation-Id'] = str(quotation_record.id)
@@ -5187,6 +6564,278 @@ def rfq_quotation_download(request, rfq_id):
         response['Access-Control-Expose-Headers'] = 'X-Quotation-Id, X-Quotation-Number, Content-Disposition'
     response.set_cookie('rfq_quotation_downloaded', 'true', path='/')
     return response
+
+
+def _latest_rfq_quotation(rfq):
+    """Latest quotation record prepared for an RFQ (may be an unsent revision)."""
+    return RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at', '-id').first()
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def rfq_approval_statuses(request):
+    """Return current quotation approval statuses for the requested RFQ IDs."""
+    raw_ids = (request.GET.get('rfq_ids') or '').strip()
+    ids = [int(p.strip()) for p in raw_ids.split(',') if p.strip().isdigit()]
+    if not ids:
+        return JsonResponse({'statuses': {}})
+    rfqs = RFQ.objects.filter(id__in=ids).prefetch_related('products', 'quotations')
+    statuses = {}
+    for rfq in rfqs:
+        products = list(rfq.products.all())
+        has_products = len(products) > 0
+        has_prices = any(p.price_known and p.value and p.value > 0 for p in products)
+        has_email_sent_quote = any(q.email_sent for q in rfq.quotations.all())
+        has_sent_email = (
+            bool(rfq.email_sent_date)
+            or rfq.quotation_email_sent
+            or has_email_sent_quote
+            or any(p.quotation_email_sent for p in products)
+        )
+        statuses[str(rfq.id)] = {
+            'status': rfq.quotation_approval_status,
+            'remarks': rfq.quotation_approval_remarks or '',
+            'has_sent_email': bool(has_sent_email),
+            'can_send_mail': bool(has_products and has_prices),
+            'has_products': bool(has_products),
+            'rfq_no': rfq.rfq_no or '',
+        }
+    return JsonResponse({'statuses': statuses})
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def rfq_send_for_approval(request, rfq_id):
+    """Application Engineer sends the prepared quotation to the admin for approval."""
+    if request.method != 'POST':
+        messages.error(request, 'Invalid request method.')
+        return redirect('rfq_details')
+
+    try:
+        rfq = RFQ.objects.get(pk=rfq_id)
+    except RFQ.DoesNotExist:
+        messages.error(request, 'RFQ not found.')
+        return redirect('rfq_details')
+
+    try:
+        if rfq.quotation_approval_status == RFQ.APPROVAL_PENDING:
+            messages.info(request, f'Quotation for {rfq.rfq_no} is already waiting for admin approval.')
+            return redirect('rfq_details')
+
+        if not RFQQuotation.objects.filter(rfq=rfq).exists():
+            messages.error(
+                request,
+                f'Prepare the quotation for {rfq.rfq_no} before sending it for approval.'
+            )
+            return redirect('rfq_details')
+
+        now = timezone.now()
+        latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
+
+        rfq.quotation_approval_status = RFQ.APPROVAL_PENDING
+        rfq.quotation_approval_requested_at = now
+        rfq.quotation_approval_requested_by = request.user
+        rfq.quotation_approval_decided_at = None
+        rfq.quotation_approval_decided_by = None
+        rfq.quotation_approval_remarks = None
+        rfq.save(update_fields=[
+            'quotation_approval_status',
+            'quotation_approval_requested_at',
+            'quotation_approval_requested_by',
+            'quotation_approval_decided_at',
+            'quotation_approval_decided_by',
+            'quotation_approval_remarks',
+        ])
+
+        RFQQuotationApprovalLog.objects.create(
+            rfq=rfq,
+            rfq_no=rfq.rfq_no or '',
+            quotation=latest_quotation,
+            quotation_no=latest_quotation.quotation_number if latest_quotation else '',
+            customer_name=(getattr(rfq.customer, 'customer_name', None) or str(rfq.customer)) if rfq.customer else '',
+            status=RFQ.APPROVAL_PENDING,
+            requested_by=request.user,
+            requested_by_username=request.user.username,
+            requested_at=now,
+        )
+        messages.success(
+            request,
+            f'Quotation for {rfq.rfq_no} sent to the admin for approval.'
+        )
+    except Exception as exc:
+        messages.error(request, f'Could not send the quotation for approval: {exc}')
+
+    return redirect('rfq_details')
+
+
+@login_required
+@role_required('ADMIN')
+def rfq_quotation_approval(request, rfq_id):
+    """Admin accepts or denies a quotation approval request (remarks required to deny)."""
+    if request.method != 'POST':
+        messages.error(request, 'Invalid request method.')
+        return redirect('rfq_details')
+
+    try:
+        rfq = RFQ.objects.get(pk=rfq_id)
+    except RFQ.DoesNotExist:
+        messages.error(request, 'RFQ not found.')
+        return redirect('rfq_details')
+
+    decision = (request.POST.get('decision') or '').strip().lower()
+    remarks = (request.POST.get('remarks') or '').strip()
+
+    try:
+        if decision not in ('accept', 'deny'):
+            messages.error(request, 'Invalid approval action.')
+        elif rfq.quotation_approval_status != RFQ.APPROVAL_PENDING:
+            messages.warning(request, f'There is no pending quotation approval for {rfq.rfq_no}.')
+        elif decision == 'deny' and not remarks:
+            messages.error(request, 'Remarks are required when denying a quotation.')
+        else:
+            now = timezone.now()
+            new_status = (
+                RFQ.APPROVAL_APPROVED if decision == 'accept' else RFQ.APPROVAL_DENIED
+            )
+            rfq.quotation_approval_status = new_status
+            rfq.quotation_approval_remarks = remarks or None
+            rfq.quotation_approval_decided_at = now
+            rfq.quotation_approval_decided_by = request.user
+            rfq.save(update_fields=[
+                'quotation_approval_status',
+                'quotation_approval_remarks',
+                'quotation_approval_decided_at',
+                'quotation_approval_decided_by',
+            ])
+
+            pending_log = RFQQuotationApprovalLog.objects.filter(
+                rfq=rfq,
+                status=RFQ.APPROVAL_PENDING,
+            ).order_by('-requested_at', '-id').first()
+            if pending_log:
+                pending_log.status = new_status
+                pending_log.decided_by = request.user
+                pending_log.decided_by_username = request.user.username
+                pending_log.decided_at = now
+                pending_log.remarks = remarks or None
+                pending_log.save(update_fields=[
+                    'status',
+                    'decided_by',
+                    'decided_by_username',
+                    'decided_at',
+                    'remarks',
+                ])
+            else:
+                latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
+                RFQQuotationApprovalLog.objects.create(
+                    rfq=rfq,
+                    rfq_no=rfq.rfq_no or '',
+                    quotation=latest_quotation,
+                    quotation_no=latest_quotation.quotation_number if latest_quotation else '',
+                    customer_name=(getattr(rfq.customer, 'customer_name', None) or str(rfq.customer)) if rfq.customer else '',
+                    status=new_status,
+                    requested_by=rfq.quotation_approval_requested_by,
+                    requested_by_username=(
+                        rfq.quotation_approval_requested_by.username
+                        if rfq.quotation_approval_requested_by else ''
+                    ),
+                    requested_at=rfq.quotation_approval_requested_at or now,
+                    decided_by=request.user,
+                    decided_by_username=request.user.username,
+                    decided_at=now,
+                    remarks=remarks or None,
+                )
+            if decision == 'accept':
+                messages.success(
+                    request,
+                    f'Quotation for {rfq.rfq_no} approved. The Application Engineer can now send the mail.'
+                )
+            else:
+                messages.warning(
+                    request,
+                    f'Quotation for {rfq.rfq_no} denied. The Application Engineer must revise it.'
+                )
+    except Exception as exc:
+        messages.error(request, f'Could not update the quotation approval: {exc}')
+
+    referer = request.META.get('HTTP_REFERER')
+    if referer and 'quotation-approval' not in referer:
+        return redirect(referer)
+    return redirect('rfq_details')
+
+
+@login_required
+@role_required('ADMIN')
+@login_required
+def rfq_sla_alerts(request):
+    """Return pending RFQs that have met or exceeded their sub-category SLA days (Admin only)."""
+    user = request.user
+    is_admin_user = user.is_superuser or getattr(user, 'role', '') == 'ADMIN'
+    if not is_admin_user:
+        return JsonResponse({'alerts': [], 'count': 0})
+
+    today = timezone.localdate()
+    pending_rfqs = RFQ.objects.filter(
+        quotation_email_sent=False,
+        quotation_sub_category__in=list(RFQ.QUOTATION_SUB_CATEGORY_SLA_DAYS.keys()),
+    ).select_related('customer').order_by('mail_date', 'id')
+
+    alerts = []
+    for rfq in pending_rfqs:
+        sla_days = RFQ.QUOTATION_SUB_CATEGORY_SLA_DAYS.get(rfq.quotation_sub_category)
+        if not sla_days or not rfq.mail_date:
+            continue
+        days_pending = (today - rfq.mail_date).days
+        if days_pending >= sla_days:
+            alerts.append({
+                'id': rfq.id,
+                'rfq_no': rfq.rfq_no or f'RFQ-{rfq.id}',
+                'customer': rfq.customer.name if rfq.customer else '',
+                'sub_category': rfq.quotation_sub_category,
+                'sub_category_label': rfq.get_quotation_sub_category_display(),
+                'days_pending': days_pending,
+                'sla_days': sla_days,
+                'mail_date': rfq.mail_date.strftime('%d %b %Y'),
+                'url': reverse('rfq_details') + f'?q={rfq.rfq_no or rfq.id}',
+            })
+    return JsonResponse({'alerts': alerts, 'count': len(alerts)})
+
+
+def rfq_pending_approvals(request):
+    """JSON list of quotations waiting for admin approval (used by the dashboard pop-up)."""
+    try:
+        pending = (
+            RFQ.objects
+            .filter(quotation_approval_status=RFQ.APPROVAL_PENDING)
+            .select_related('customer', 'quotation_approval_requested_by')
+            .order_by('quotation_approval_requested_at', 'id')
+        )
+        items = []
+        for rfq in pending:
+            latest = _latest_rfq_quotation(rfq)
+            items.append({
+                'id': rfq.id,
+                'rfq_no': rfq.rfq_no or '',
+                'customer': rfq.customer.customer_name if rfq.customer else '',
+                'quotation_no': latest.quotation_number if latest else '',
+                'quotation_id': latest.id if latest else None,
+                'requested_by': getattr(rfq.quotation_approval_requested_by, 'username', '') or '',
+                'requested_at': (
+                    timezone.localtime(rfq.quotation_approval_requested_at).strftime('%d %b %Y, %I:%M %p')
+                    if rfq.quotation_approval_requested_at else ''
+                ),
+                'approval_url': reverse('rfq_quotation_approval', args=[rfq.id]),
+                'download_url': (
+                    f"/rfq/{rfq.id}/quotation/download/?quotation_id={latest.id}"
+                    if latest else f"/rfq/{rfq.id}/quotation/download/"
+                ),
+            })
+        return JsonResponse({'status': 'success', 'count': len(items), 'items': items})
+    except Exception as exc:
+        return JsonResponse(
+            {'status': 'error', 'message': f'Could not load approval requests: {exc}'},
+            status=500
+        )
 
 
 @role_required('ADMIN')
@@ -5198,26 +6847,52 @@ def supplier_details(request):
         supplier_name = request.POST.get('supplier_name', '').strip()
         email = request.POST.get('email', '').strip()
         phone_number = request.POST.get('phone_number', '').strip()
-        user_detail_id = request.POST.get('user_detail_id')
-        ud = UserDetail.objects.filter(pk=user_detail_id).first() if user_detail_id else None
-        contact_person = ud.user_name if ud else request.POST.get('contact_person', '').strip()
-        contact_number = ud.user_number if ud else request.POST.get('contact_number', '').strip()
-        user_mail_id = ud.user_mail_id if ud else request.POST.get('user_mail_id', '').strip()
+
+        # Handle multiple user selection
+        raw_user_ids = request.POST.getlist('user_detail_ids') or request.POST.getlist('user_detail_id')
+        if not raw_user_ids:
+            single_val = request.POST.get('user_detail_ids') or request.POST.get('user_detail_id', '')
+            if single_val:
+                raw_user_ids = [x.strip() for x in str(single_val).split(',') if x.strip()]
+
+        valid_user_ids = []
+        for uid in raw_user_ids:
+            if isinstance(uid, str) and ',' in uid:
+                for part in uid.split(','):
+                    if part.strip().isdigit():
+                        valid_user_ids.append(int(part.strip()))
+            elif str(uid).isdigit():
+                valid_user_ids.append(int(uid))
+
+        seen = set()
+        deduped_user_ids = []
+        for uid in valid_user_ids:
+            if uid not in seen:
+                seen.add(uid)
+                deduped_user_ids.append(uid)
+
+        selected_users = list(UserDetail.objects.filter(pk__in=deduped_user_ids))
+        users_by_id = {u.id: u for u in selected_users}
+        selected_users = [users_by_id[uid] for uid in deduped_user_ids if uid in users_by_id]
+
+        ud = selected_users[0] if selected_users else None
+        contact_person = ', '.join([u.user_name for u in selected_users]) if selected_users else request.POST.get('contact_person', '').strip()
+        contact_number = ', '.join([u.user_number for u in selected_users if u.user_number]) if selected_users else request.POST.get('contact_number', '').strip()
+        user_mail_id = ', '.join([u.user_mail_id for u in selected_users if u.user_mail_id]) if selected_users else request.POST.get('user_mail_id', '').strip()
+
         address = request.POST.get('address', '').strip()
         gstin = request.POST.get('gstin', '').strip().upper()
         state_code = request.POST.get('state_code', '').strip().upper()
         is_sez = 'Yes' if request.POST.get('is_sez', '').strip().lower() == 'yes' else 'No'
         payment_terms = request.POST.get('payment_terms', '').strip()
 
-
         if action in ('add', 'edit'):
             if not supplier_name:
                 messages.error(request, 'Supplier Name is required.')
                 return redirect('supplier_details')
-            if action == 'add':
-                if not user_detail_id and not contact_person:
-                    messages.error(request, 'User Details is required.')
-                    return redirect('supplier_details')
+            if not selected_users and not contact_person:
+                messages.error(request, 'User Details is mandatory. Please select at least one user.')
+                return redirect('supplier_details')
             if email:
                 emails_list = [e.strip() for e in re.split(r'[,;\s]+', email) if e.strip()]
                 for em in emails_list:
@@ -5227,13 +6902,23 @@ def supplier_details(request):
                         messages.error(request, f'Enter a valid supplier email address ("{em}" is invalid).')
                         return redirect('supplier_details')
                 email = ', '.join(emails_list)
+
+            # Sanitize phone number (strip spaces/dashes, clean 91 or leading 0 if 10-digit)
+            if phone_number:
+                digits_only = re.sub(r'\D', '', phone_number)
+                if digits_only.startswith('91') and len(digits_only) == 12:
+                    digits_only = digits_only[2:]
+                elif digits_only.startswith('0') and len(digits_only) == 11:
+                    digits_only = digits_only[1:]
+                if len(digits_only) == 10:
+                    phone_number = digits_only
             phone_error = _validate_master_phone(phone_number)
             if phone_error:
                 messages.error(request, phone_error)
                 return redirect('supplier_details')
 
         if action == 'add':
-            Supplier.objects.create(
+            supplier = Supplier.objects.create(
                 supplier_name=supplier_name,
                 email=email or None,
                 phone_number=phone_number or None,
@@ -5247,6 +6932,8 @@ def supplier_details(request):
                 is_sez=is_sez,
                 payment_terms=payment_terms or None
             )
+            if selected_users:
+                supplier.user_details.set(selected_users)
             messages.success(request, 'Supplier added successfully.')
         elif action == 'edit':
             try:
@@ -5266,6 +6953,7 @@ def supplier_details(request):
             supplier.is_sez = is_sez
             supplier.payment_terms = payment_terms or None
             supplier.save(update_fields=['supplier_name', 'email', 'phone_number', 'user_detail', 'contact_person', 'contact_number', 'user_mail_id', 'address', 'gstin', 'state_code', 'is_sez', 'payment_terms'])
+            supplier.user_details.set(selected_users)
             messages.success(request, 'Supplier updated successfully.')
         elif action == 'delete':
             try:
@@ -5286,19 +6974,256 @@ def supplier_details(request):
         return redirect('supplier_details')
 
     search_query = request.GET.get('search', '').strip()
-    suppliers = Supplier.objects.select_related('user_detail').order_by('supplier_name')
+    suppliers = Supplier.objects.select_related('user_detail').prefetch_related('user_details').order_by('supplier_name')
     if search_query:
-        suppliers = suppliers.filter(
+        q_filter = (
             Q(supplier_name__icontains=search_query) |
             Q(contact_person__icontains=search_query) |
-            Q(user_detail__user_name__icontains=search_query)
+            Q(user_detail__user_name__icontains=search_query) |
+            Q(user_details__user_name__icontains=search_query)
         )
+        if '@' in search_query or search_query.endswith('.com') or search_query.endswith('.in'):
+            q_filter |= Q(email__icontains=search_query)
+        clean_digits = search_query.replace('+', '').replace('-', '').replace(' ', '')
+        if clean_digits.isdigit() and len(clean_digits) >= 3:
+            q_filter |= Q(phone_number__icontains=clean_digits)
+        suppliers = suppliers.filter(q_filter).distinct()
+
+    prefill_user_ids = []
+    if request.GET.get('selected_user_id'):
+        prefill_user_ids = [request.GET.get('selected_user_id').strip()]
+    elif request.GET.get('user_detail_id'):
+        prefill_user_ids = [request.GET.get('user_detail_id').strip()]
+
     return render(request, 'supplier_details.html', {
         'suppliers': suppliers,
         'user_details_list': user_details_list,
         'search_query': search_query,
         'selected_user_id': request.GET.get('selected_user_id', '').strip(),
+        'prefill_user_ids': prefill_user_ids,
     })
+
+
+def _build_supplier_master_pdf(suppliers):
+    import os
+    from io import BytesIO
+    from xml.sax.saxutils import escape as xml_escape
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from reportlab.pdfgen import canvas
+
+    buffer = BytesIO()
+
+    class NumberedLandscapeCanvas(canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.pages = []
+
+        def showPage(self):
+            self.pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            page_count = len(self.pages)
+            for page in self.pages:
+                self.__dict__.update(page)
+                self.saveState()
+                self.setFont('Helvetica-Bold', 8)
+                self.setFillColor(colors.HexColor('#0d5c46'))
+                self.drawString(10 * mm, self._pagesize[1] - 8 * mm, "METROLOGY ENGINEERING SOLUTIONS — SUPPLIER MASTER DETAILS")
+                self.setFont('Helvetica', 7.5)
+                self.setFillColor(colors.HexColor('#555555'))
+                self.drawRightString(self._pagesize[0] - 10 * mm, self._pagesize[1] - 8 * mm, f"Export Date: {timezone.now().strftime('%d-%b-%Y %I:%M %p')}")
+                self.setLineWidth(0.5)
+                self.setStrokeColor(colors.HexColor('#cccccc'))
+                self.line(10 * mm, self._pagesize[1] - 9.5 * mm, self._pagesize[0] - 10 * mm, self._pagesize[1] - 9.5 * mm)
+
+                # Footer
+                self.line(10 * mm, 9.5 * mm, self._pagesize[0] - 10 * mm, 9.5 * mm)
+                self.setFont('Helvetica', 7.5)
+                self.setFillColor(colors.HexColor('#555555'))
+                self.drawString(10 * mm, 6 * mm, "Confidential — MES Internal Master Records")
+                self.drawRightString(self._pagesize[0] - 10 * mm, 6 * mm, f"Page {self._pageNumber} of {page_count}")
+                self.restoreState()
+                super().showPage()
+            super().save()
+
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        leftMargin=10 * mm,
+        rightMargin=10 * mm,
+        topMargin=13 * mm,
+        bottomMargin=13 * mm,
+    )
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'DocTitle', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=13, leading=16, textColor=colors.HexColor('#0d5c46')
+    )
+    subtitle_style = ParagraphStyle(
+        'DocSubtitle', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=8, leading=10, textColor=colors.HexColor('#555555')
+    )
+    th_style = ParagraphStyle(
+        'TableHeader', parent=styles['Normal'],
+        fontName='Helvetica-Bold', fontSize=7.5, leading=9.5, textColor=colors.white, alignment=1
+    )
+    cell_style = ParagraphStyle(
+        'TableCell', parent=styles['Normal'],
+        fontName='Helvetica', fontSize=6.8, leading=8.5, textColor=colors.HexColor('#222222')
+    )
+    cell_center = ParagraphStyle(
+        'TableCellCenter', parent=cell_style, alignment=1
+    )
+
+    def safe(val):
+        return xml_escape(str(val or '-').strip())
+
+    story = [
+        Paragraph("Supplier Master Details Export", title_style),
+        Paragraph(f"Total Records: {len(suppliers)} &nbsp;&bull;&nbsp; Generated on: {timezone.now().strftime('%d-%b-%Y %I:%M %p')}", subtitle_style),
+        Spacer(1, 3 * mm),
+    ]
+
+    col_widths = [8 * mm, 45 * mm, 40 * mm, 45 * mm, 32 * mm, 10 * mm, 17 * mm, 58 * mm, 22 * mm]
+    table_data = [[
+        Paragraph("S.No", th_style),
+        Paragraph("Supplier Company Name", th_style),
+        Paragraph("User / Contact", th_style),
+        Paragraph("Email &amp; Phone", th_style),
+        Paragraph("GSTIN / State", th_style),
+        Paragraph("SEZ", th_style),
+        Paragraph("Payment Terms", th_style),
+        Paragraph("Registered Address", th_style),
+        Paragraph("Created At", th_style),
+    ]]
+
+    for idx, s in enumerate(suppliers, 1):
+        u_list = [f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name for u in s.users_list]
+        users_str = ', '.join(u_list) if u_list else (s.contact_person or '-')
+
+        contact_parts = []
+        if s.email:
+            contact_parts.append(f"<b>E:</b> {safe(s.email)}")
+        if s.phone_number:
+            contact_parts.append(f"<b>P:</b> {safe(s.phone_number)}")
+        email_phone = '<br/>'.join(contact_parts) if contact_parts else '-'
+
+        tax_parts = []
+        if s.gstin:
+            tax_parts.append(f"<b>GSTIN:</b> {safe(s.gstin)}")
+        if s.state_code:
+            tax_parts.append(f"<b>State:</b> {safe(s.state_code)}")
+        tax_info = '<br/>'.join(tax_parts) if tax_parts else '-'
+
+        pay_str = f"{s.payment_terms} Days" if (s.payment_terms and str(s.payment_terms).strip()) else '-'
+        created_str = s.created_at.strftime('%Y-%m-%d %H:%M') if s.created_at else '-'
+
+        table_data.append([
+            Paragraph(str(idx), cell_center),
+            Paragraph(f"<b>{safe(s.supplier_name)}</b>", cell_style),
+            Paragraph(safe(users_str), cell_style),
+            Paragraph(email_phone, cell_style),
+            Paragraph(tax_info, cell_style),
+            Paragraph(safe(s.is_sez), cell_center),
+            Paragraph(safe(pay_str), cell_center),
+            Paragraph(safe(s.address), cell_style),
+            Paragraph(safe(created_str), cell_center),
+        ])
+
+    table = Table(table_data, colWidths=col_widths, repeatRows=1)
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0d5c46')),
+        ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#d0d7de')),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 3),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fdfa')]),
+    ]))
+    story.append(table)
+
+    doc.build(story, canvasmaker=NumberedLandscapeCanvas)
+    buffer.seek(0)
+
+    timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="Supplier_Master_Details_{timestamp}.pdf"'
+    return response
+
+
+@role_required('ADMIN')
+def export_supplier_master(request):
+    import csv
+    format_type = request.GET.get('format', 'csv').lower()
+    search_query = request.GET.get('search', '').strip()
+
+    suppliers = Supplier.objects.select_related('user_detail').prefetch_related('user_details').order_by('supplier_name')
+    if search_query:
+        q_filter = (
+            Q(supplier_name__icontains=search_query) |
+            Q(contact_person__icontains=search_query) |
+            Q(user_detail__user_name__icontains=search_query) |
+            Q(user_details__user_name__icontains=search_query)
+        )
+        if '@' in search_query or search_query.endswith('.com') or search_query.endswith('.in'):
+            q_filter |= Q(email__icontains=search_query)
+        clean_digits = search_query.replace('+', '').replace('-', '').replace(' ', '')
+        if clean_digits.isdigit() and len(clean_digits) >= 3:
+            q_filter |= Q(phone_number__icontains=clean_digits)
+        suppliers = suppliers.filter(q_filter).distinct()
+
+    if format_type == 'pdf':
+        return _build_supplier_master_pdf(suppliers)
+
+    timestamp = timezone.now().strftime('%Y%m%d_%H%M%S')
+    response = HttpResponse(content_type='text/csv; charset=utf-8-sig')
+    response['Content-Disposition'] = f'attachment; filename="Supplier_Master_Details_{timestamp}.csv"'
+
+    writer = csv.writer(response)
+    writer.writerow([
+        'S.No',
+        'Supplier Company Name',
+        'Email',
+        'Phone Number',
+        'User Details (Contact Persons)',
+        'GSTIN',
+        'State Code',
+        'SEZ',
+        'Payment Terms (Days)',
+        'Address',
+        'Created At'
+    ])
+
+    for idx, s in enumerate(suppliers, 1):
+        u_list = [f"{u.user_name} ({u.user_designation})" if u.user_designation else u.user_name for u in s.users_list]
+        users_str = ', '.join(u_list) if u_list else (s.contact_person or '-')
+
+        payment_terms_val = (s.payment_terms or '').strip()
+        payment_terms_str = f"{payment_terms_val} Days" if payment_terms_val else '-'
+        created_at_str = s.created_at.strftime('%Y-%m-%d %H:%M') if s.created_at else '-'
+
+        writer.writerow([
+            idx,
+            s.supplier_name or '-',
+            s.email or '-',
+            s.phone_number or '-',
+            users_str,
+            s.gstin or '-',
+            s.state_code or '-',
+            s.is_sez or 'No',
+            payment_terms_str,
+            (s.address or '-').replace('\r\n', ' ').replace('\n', ' '),
+            created_at_str
+        ])
+
+    return response
 
 
 @role_required('ADMIN')
@@ -5400,7 +7325,7 @@ def customer_order(request):
         customer = Customer.objects.get(id=customer_id)
 
         region = request.POST.get('region')
-        if region not in ('Chennai', 'Hosur'):
+        if region not in ('Chennai', 'Hosur', 'Coimbatore'):
             messages.error(request, 'Region is required.')
             return render(request, 'customer_order.html', {
                 'customers': customers,
@@ -5464,11 +7389,12 @@ def customer_order(request):
 
         po_value = request.POST.get('po_value')
 
-        po_validity = request.POST.get('po_validity')
+        po_validity = _to_date_obj(request.POST.get('po_validity'))
 
-        po_date = request.POST.get('po_date')
+        po_date = _to_date_obj(request.POST.get('po_date'))
 
-        po_attachment = request.FILES.get('po_attachment')
+        po_attachments = request.FILES.getlist('po_attachment')
+        po_attachment = po_attachments[0] if po_attachments else request.FILES.get('po_attachment')
 
         if not quotation_attachment and quotation_number:
             quote_nos = [q.strip() for q in quotation_number.split(',') if q.strip()]
@@ -5480,11 +7406,22 @@ def customer_order(request):
                     quotation_attachment = matching_rfq.attachment
                     break
 
+        source_email_obj = None
+        from_email_id_val = request.POST.get('from_email_id') or request.GET.get('from_email_id')
+        if from_email_id_val and str(from_email_id_val).isdigit():
+            from email_classifier.models import EmailRecord
+            source_email_obj = EmailRecord.objects.filter(pk=int(from_email_id_val)).first()
+            if source_email_obj:
+                source_email_obj.is_added_to_po = True
+                source_email_obj.save(update_fields=['is_added_to_po'])
+
         # CREATE DPR
 
         dpr = DPR.objects.create(
 
             customer=customer,
+
+            source_email=source_email_obj,
 
             enquiry_attachment=enquiry_attachment,
 
@@ -5504,8 +7441,19 @@ def customer_order(request):
 
             po_date=po_date,
 
-            po_attachment=po_attachment
+            po_attachment=None if po_attachments else po_attachment
         )
+
+        if po_attachments:
+            from dpr.models import DPRBunchDocument
+            first_doc = None
+            for pa in po_attachments:
+                doc = DPRBunchDocument.objects.create(dpr=dpr, doc_type='customer_po', file=pa)
+                if not first_doc:
+                    first_doc = doc
+            if first_doc and first_doc.file:
+                dpr.po_attachment.name = first_doc.file.name
+                dpr.save(update_fields=['po_attachment'])
 
         # PRODUCT DETAILS
 
@@ -5563,9 +7511,18 @@ def customer_order(request):
             spec_raw = specs_list[i] if i < len(specs_list) else ''
             spec_dict = _normalize_product_specifications(spec_raw)
 
-            attachment = request.FILES.get(f'product_attachment_{i}')
+            prod_attachments = request.FILES.getlist(f'product_attachment_{i}')
+            attachment = prod_attachments[0] if prod_attachments else request.FILES.get(f'product_attachment_{i}')
 
-            CustomerProduct.objects.create(
+            first_doc = None
+            if prod_attachments:
+                from dpr.models import DPRBunchDocument
+                for pa in prod_attachments:
+                    doc = DPRBunchDocument.objects.create(dpr=dpr, doc_type='drawing', file=pa)
+                    if not first_doc:
+                        first_doc = doc
+
+            cust_prod = CustomerProduct.objects.create(
                 dpr=dpr,
                 product_name=product_name,
                 product_type=product_types[i] if i < len(product_types) else None,
@@ -5576,8 +7533,11 @@ def customer_order(request):
                 value=value,
                 mes_value=mes_value,
                 remarks=remarks,
-                attachment=attachment
+                attachment=None if (first_doc and first_doc.file) else attachment
             )
+            if first_doc and first_doc.file:
+                cust_prod.attachment.name = first_doc.file.name
+                cust_prod.save(update_fields=['attachment'])
 
         total_value = CustomerProduct.objects.filter(dpr=dpr).aggregate(
             total=Coalesce(Sum('value'), Decimal('0.00'))
@@ -5612,6 +7572,7 @@ def customer_order(request):
         'dpr': None,
         'products': None,
         'is_edit': False,
+        'from_email_id': from_email_id,
         'email_products_json': email_products_json,
         'next_dpr_no': _get_next_dpr_no(),
     }
@@ -5670,7 +7631,7 @@ def add_customer(request):
                 'message': 'Customer Name is required'
             }, status=400)
 
-        if region not in ('Chennai', 'Hosur'):
+        if region not in ('Chennai', 'Hosur', 'Coimbatore'):
             return JsonResponse({
                 'status': 'error',
                 'message': 'Region is required',
@@ -5813,7 +7774,8 @@ def add_quotation_ajax(request):
     customer_id = request.POST.get('customer_id')
     quotation_number = request.POST.get('quotation_number', '').strip()
     quotation_value = request.POST.get('quotation_value', '').strip()
-    quotation_attachment = request.FILES.get('quotation_attachment')
+    quotation_attachments = request.FILES.getlist('quotation_attachment')
+    quotation_attachment = quotation_attachments[0] if quotation_attachments else request.FILES.get('quotation_attachment')
 
     if not customer_id:
         return JsonResponse({'status': 'error', 'message': 'Customer is required.'}, status=400)
@@ -5832,8 +7794,18 @@ def add_quotation_ajax(request):
         if rfq.customer_id != customer.id:
             rfq.customer = customer
             rfq.save(update_fields=['customer'])
-        if quotation_attachment:
-            rfq.attachment = quotation_attachment
+        from rfq.models import RFQAttachment
+        first_saved_att = None
+        if quotation_attachments:
+            for qa in quotation_attachments:
+                r_att = RFQAttachment.objects.create(rfq=rfq, file=qa)
+                if not first_saved_att:
+                    first_saved_att = r_att
+        elif quotation_attachment:
+            first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=quotation_attachment)
+
+        if first_saved_att and first_saved_att.file and not rfq.attachment:
+            rfq.attachment.name = first_saved_att.file.name
             rfq.save(update_fields=['attachment'])
         quote_obj = existing_quote
     else:
@@ -5841,10 +7813,24 @@ def add_quotation_ajax(request):
             customer=customer,
             mail_date=timezone.localdate(),
             enquiry_details=f"Quotation {quotation_number} added for {customer.clean_customer_name}",
-            attachment=quotation_attachment,
+            attachment=None,
             quotation_prepared=True,
             quotation_email_sent=True,
         )
+        from rfq.models import RFQAttachment
+        first_saved_att = None
+        if quotation_attachments:
+            for qa in quotation_attachments:
+                r_att = RFQAttachment.objects.create(rfq=rfq, file=qa)
+                if not first_saved_att:
+                    first_saved_att = r_att
+        elif quotation_attachment:
+            first_saved_att = RFQAttachment.objects.create(rfq=rfq, file=quotation_attachment)
+
+        if first_saved_att and first_saved_att.file:
+            rfq.attachment.name = first_saved_att.file.name
+            rfq.save(update_fields=['attachment'])
+
         quote_obj = RFQQuotation.objects.create(
             rfq=rfq,
             quotation_number=quotation_number,
@@ -5913,10 +7899,15 @@ def get_customer_quotations(request):
     rfqs = rfqs_qs.distinct().prefetch_related('products', 'quotations').order_by('-created_at')
 
     quotations = []
+    seen_quote_numbers = set()
     for rfq in rfqs:
-        quotation_records = list(rfq.quotations.all().order_by('revision_number'))
+        quotation_records = list(rfq.quotations.all().order_by('-revision_number'))
         if quotation_records:
             for quotation in quotation_records:
+                quote_num = (quotation.quotation_number or '').strip()
+                if not quote_num or quote_num in seen_quote_numbers:
+                    continue
+                seen_quote_numbers.add(quote_num)
                 prepared_not_emailed = not quotation.email_sent
                 products_list = []
                 for product in quotation.products_snapshot or []:
@@ -5945,7 +7936,10 @@ def get_customer_quotations(request):
                 })
             continue
 
-        quote_no = _get_mes_quote_no(rfq)
+        quote_no = (_get_mes_quote_no(rfq) or '').strip()
+        if not quote_no or quote_no in seen_quote_numbers:
+            continue
+        seen_quote_numbers.add(quote_no)
         products_list = []
         has_prepared_not_emailed = False
         for p in rfq.products.all():
@@ -6248,22 +8242,59 @@ def _build_single_po_story(dpr, supplier, items, delivery_address='hosur'):
         basic_total += line_total
         
         raw_specs = getattr(sp.customer_product, 'product_specifications', None)
+        raw_specs = _normalize_product_specifications(raw_specs)
+
         if not raw_specs:
             if dpr.quotation_number:
-                q_rec = RFQQuotation.objects.filter(quotation_number__icontains=dpr.quotation_number.strip()).first()
-                if q_rec and q_rec.products_snapshot:
-                    for snap in q_rec.products_snapshot:
-                        if (snap.get('product_name', '').strip().lower() == sp.customer_product.product_name.strip().lower()
-                                or (sp.customer_product.product_type and snap.get('product_type', '').strip().lower() == sp.customer_product.product_type.strip().lower())):
-                            raw_specs = snap.get('product_specifications')
+                quote_candidates = [q.strip() for q in dpr.quotation_number.split(',') if q.strip()]
+                for q_cand in quote_candidates:
+                    clean_cand = q_cand.split('(')[0].strip()
+                    base_cand = re.sub(r'_r\d+$', '', clean_cand, flags=re.IGNORECASE)
+                    q_recs = RFQQuotation.objects.filter(
+                        Q(quotation_number__iexact=clean_cand) |
+                        Q(quotation_number__icontains=clean_cand) |
+                        Q(quotation_number__icontains=base_cand)
+                    ).order_by('-revision_number', '-id')
+
+                    for q_rec in q_recs:
+                        if q_rec and q_rec.products_snapshot:
+                            for snap in q_rec.products_snapshot:
+                                snap_name = snap.get('product_name', '').strip().lower()
+                                cp_name = sp.customer_product.product_name.strip().lower()
+                                snap_type = (snap.get('product_type') or '').strip().lower()
+                                cp_type = (sp.customer_product.product_type or '').strip().lower()
+                                if (snap_name == cp_name or (snap_type and cp_type and snap_type == cp_type) or (cp_name and cp_name in snap_name) or (snap_name and snap_name in cp_name)):
+                                    cand_specs = _normalize_product_specifications(snap.get('product_specifications'))
+                                    if cand_specs:
+                                        raw_specs = cand_specs
+                                        break
+                        if raw_specs:
                             break
+                    if raw_specs:
+                        break
+
             if not raw_specs and dpr.customer:
-                rfq_p = RFQProduct.objects.filter(
-                    rfq__customer=dpr.customer,
-                    product_name__icontains=sp.customer_product.product_name
-                ).order_by('-id').first()
-                if rfq_p and rfq_p.product_specifications:
-                    raw_specs = rfq_p.product_specifications
+                rfq_prods = RFQProduct.objects.filter(rfq__customer=dpr.customer).order_by('-id')
+                for rp in rfq_prods:
+                    rp_name = (rp.product_name or '').strip().lower()
+                    cp_name = sp.customer_product.product_name.strip().lower()
+                    rp_type = (rp.product_type or '').strip().lower()
+                    cp_type = (sp.customer_product.product_type or '').strip().lower()
+                    if (rp_name == cp_name or (rp_type and cp_type and rp_type == cp_type) or (cp_name and cp_name in rp_name) or (rp_name and rp_name in cp_name)):
+                        cand_specs = _normalize_product_specifications(rp.product_specifications)
+                        if cand_specs:
+                            raw_specs = cand_specs
+                            break
+
+            if not raw_specs and sp.customer_product.remarks:
+                emb, _ = _extract_embedded_specs_from_text(sp.customer_product.remarks)
+                if emb:
+                    raw_specs = emb
+
+            if not raw_specs and sp.customer_product.product_name:
+                emb, _ = _extract_embedded_specs_from_text(sp.customer_product.product_name)
+                if emb:
+                    raw_specs = emb
 
         desc_lines = _format_product_description_lines(
             sp.customer_product.product_name,
@@ -6477,6 +8508,12 @@ def generate_supplier_po(request, dpr_id):
     ).select_related('customer_product', 'supplier')
 
     if not supplier_products.exists():
+        _ensure_default_supplier_products(dpr)
+        supplier_products = SupplierProduct.objects.filter(
+            customer_product__dpr=dpr
+        ).select_related('customer_product', 'supplier')
+
+    if not supplier_products.exists():
         messages.error(request, 'No supplier orders found for this DPR to generate a PO.')
         return redirect('dpr_supplier', dpr_id=dpr_id)
 
@@ -6598,6 +8635,12 @@ def send_supplier_po_email(request, dpr_id):
     ).select_related('customer_product', 'supplier')
 
     if not supplier_products.exists():
+        _ensure_default_supplier_products(dpr)
+        supplier_products = SupplierProduct.objects.filter(
+            customer_product__dpr=dpr
+        ).select_related('customer_product', 'supplier')
+
+    if not supplier_products.exists():
         messages.error(request, 'No supplier orders found for this DPR to send a PO email.')
         return redirect('dpr_supplier', dpr_id=dpr_id)
 
@@ -6610,7 +8653,8 @@ def send_supplier_po_email(request, dpr_id):
         supplier_email = request.POST.get('supplier_email', '').strip()
         email_subject = request.POST.get('email_subject', '').strip()
         email_body = request.POST.get('email_body', '').strip()
-        email_attachment = request.FILES.get('email_attachment')
+        email_attachments = request.FILES.getlist('email_attachment')
+        email_attachment = email_attachments[0] if email_attachments else request.FILES.get('email_attachment')
 
         supplier_emails = [
             email.strip()
@@ -6663,7 +8707,14 @@ def send_supplier_po_email(request, dpr_id):
             filename = f"{safe_po_num}{item_suffix}.pdf"
             email.attach(filename, pdf_buffer.getvalue(), 'application/pdf')
 
-            if email_attachment:
+            if email_attachments:
+                for ea in email_attachments:
+                    email.attach(
+                        ea.name,
+                        ea.read(),
+                        getattr(ea, 'content_type', None) or 'application/octet-stream'
+                    )
+            elif email_attachment:
                 email.attach(
                     email_attachment.name,
                     email_attachment.read(),
@@ -6757,7 +8808,7 @@ def check_customer_po_number(request):
     dpr_id = request.GET.get('dpr_id', '')
     if not po_number:
         return JsonResponse({'exists': False})
-    qs = DPR.objects.filter(customer_po_number__iexact=po_number)
+    qs = DPR.objects.filter(po_number__iexact=po_number)
     if dpr_id:
         try:
             qs = qs.exclude(pk=int(dpr_id))
@@ -7439,7 +9490,8 @@ def upload_customer_address_attachment(request, product_id):
         return JsonResponse({'status': 'error', 'message': 'Product not found'}, status=404)
 
     if request.method == 'POST':
-        attachment_file = request.FILES.get('address_attachment')
+        attachment_files = request.FILES.getlist('address_attachment')
+        attachment_file = attachment_files[0] if attachment_files else request.FILES.get('address_attachment')
         if attachment_file:
             product.address_attachment = attachment_file
             product.save(update_fields=['address_attachment'])
@@ -8011,7 +10063,7 @@ def get_rfq_email_thread(request, rfq_id):
 
 
 @login_required
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def send_rfq_email_reply(request, rfq_id):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Invalid request method.'}, status=405)
@@ -8021,12 +10073,20 @@ def send_rfq_email_reply(request, rfq_id):
     except RFQ.DoesNotExist:
         return JsonResponse({'status': 'error', 'message': 'RFQ not found.'}, status=404)
 
+    if (getattr(request.user, 'role', '') == 'APP_ENGINEER'
+            and not rfq.is_quotation_approved):
+        return JsonResponse({
+            'status': 'error',
+            'message': 'The quotation must be approved by the admin before this mail can be sent.'
+        }, status=403)
+
     to_emails_raw = request.POST.get('to_emails', '').strip()
     cc_emails_raw = request.POST.get('cc_emails', '').strip()
     subject = request.POST.get('subject', '').strip()
     body = request.POST.get('body', '').strip()
     parent_message_id = request.POST.get('parent_message_id', '').strip()
-    reply_attachment = request.FILES.get('reply_attachment')
+    reply_attachments = request.FILES.getlist('reply_attachment')
+    reply_attachment = reply_attachments[0] if reply_attachments else request.FILES.get('reply_attachment')
 
     if not to_emails_raw:
         return JsonResponse({'status': 'error', 'message': 'Recipient email address (To) is required.'}, status=400)
@@ -8060,6 +10120,9 @@ def send_rfq_email_reply(request, rfq_id):
 
         quotation_record = None
         quotation_product_ids_to_mark = []
+        products = []
+        is_existing_quote = False
+
         if selected_quotation_id and selected_quotation_id.isdigit():
             existing_q = RFQQuotation.objects.filter(rfq=rfq, id=int(selected_quotation_id)).first()
             if existing_q:
@@ -8069,7 +10132,10 @@ def send_rfq_email_reply(request, rfq_id):
                 pdf_buffer = _build_rfq_quotation_pdf(rfq, products, quote_no=quote_no)
                 filename = f"{quote_no.replace('/', '_')}.pdf"
                 attachments.append((filename, pdf_buffer.getvalue(), 'application/pdf'))
-                products = []  # handled
+                quotation_product_ids_to_mark = [str(getattr(p, 'id', '')) for p in products if getattr(p, 'id', None)]
+                if not quotation_product_ids_to_mark:
+                    quotation_product_ids_to_mark = [str(p.id) for p in rfq.products.all() if p.price_known and p.value > 0]
+                is_existing_quote = True
         elif product_ids:
             products, quotation_product_ids_to_mark = _build_selected_quotation_products(
                 rfq, product_ids, supplier_price_ids,
@@ -8080,8 +10146,16 @@ def send_rfq_email_reply(request, rfq_id):
         else:
             latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
             if latest_quotation and latest_quotation.products_snapshot:
-                products = _deserialize_quotation_products(latest_quotation.products_snapshot)
+                quotation_record = latest_quotation
+                quote_no = quotation_record.quotation_number
+                products = _deserialize_quotation_products(latest_quotation.products_snapshot) or list(rfq.products.all())
                 quotation_product_ids_to_mark = [str(getattr(p, 'id', '')) for p in products if getattr(p, 'id', None)]
+                if not quotation_product_ids_to_mark:
+                    quotation_product_ids_to_mark = [str(p.id) for p in rfq.products.all() if p.price_known and p.value > 0]
+                is_existing_quote = True
+                pdf_buffer = _build_rfq_quotation_pdf(rfq, products, quote_no=quote_no)
+                filename = f"{quote_no.replace('/', '_')}.pdf"
+                attachments.append((filename, pdf_buffer.getvalue(), 'application/pdf'))
             else:
                 products, quotation_product_ids_to_mark = _build_selected_quotation_products(rfq, [], [])
                 if not products:
@@ -8099,7 +10173,7 @@ def send_rfq_email_reply(request, rfq_id):
             if single_terms:
                 quotation_terms = [t.strip() for t in single_terms.splitlines() if t.strip()]
 
-        if products:
+        if products and not is_existing_quote:
             quotation_record = _find_latest_matching_quotation(
                 rfq,
                 quotation_product_ids_to_mark,
@@ -8127,8 +10201,15 @@ def send_rfq_email_reply(request, rfq_id):
     except Exception as e:
         logger.warning(f"Could not auto-attach quotation PDF to reply: {e}")
 
-    # 2. Add manual user file attachment if provided
-    if reply_attachment:
+    # 2. Add manual user file attachment(s) if provided
+    if reply_attachments:
+        for r_att in reply_attachments:
+            attachments.append((
+                r_att.name,
+                r_att.read(),
+                getattr(r_att, 'content_type', 'application/octet-stream')
+            ))
+    elif reply_attachment:
         attachments.append((
             reply_attachment.name,
             reply_attachment.read(),
@@ -8161,19 +10242,22 @@ def send_rfq_email_reply(request, rfq_id):
                     id__in=quotation_product_ids_to_mark
                 ).update(quotation_email_sent=True, quotation_prepared=True)
 
-            if quotation_record:
-                quotation_record.email_sent = True
+        if quotation_record:
+            quotation_record.email_sent = True
+            if not is_existing_quote and products:
                 quotation_record.products_snapshot = _serialize_quotation_products(products, custom_terms=quotation_terms)
                 quotation_record.save(update_fields=['email_sent', 'products_snapshot', 'updated_at'])
+            else:
+                quotation_record.save(update_fields=['email_sent', 'updated_at'])
 
-            rfq.email_sent_date = timezone.now()
-            rfq.quotation_due_date = timezone.localdate() + timedelta(days=3)
-            rfq.quotation_prepared = True
-            rfq.quotation_email_sent = not RFQProduct.objects.filter(
-                rfq=rfq,
-                quotation_email_sent=False
-            ).exists()
-            rfq.save(update_fields=['email_sent_date', 'quotation_due_date', 'quotation_prepared', 'quotation_email_sent'])
+        rfq.email_sent_date = timezone.now()
+        rfq.quotation_due_date = timezone.localdate() + timedelta(days=3)
+        rfq.quotation_prepared = True
+        rfq.quotation_email_sent = not RFQProduct.objects.filter(
+            rfq=rfq,
+            quotation_email_sent=False
+        ).exists() or bool(quotation_record and quotation_record.email_sent)
+        rfq.save(update_fields=['email_sent_date', 'quotation_due_date', 'quotation_prepared', 'quotation_email_sent'])
 
         return JsonResponse({
             'status': 'success',
@@ -8214,8 +10298,11 @@ def sync_all_mail(request):
     2. Synchronizes RFQ inbox & reply chains across all RFQs via sync_rfq_inbox()
     3. Synchronizes & classifies incoming emails for the EMAILS module
     """
+    import os
+    import time
     import logging
     import imaplib
+    import tempfile
     logger = logging.getLogger(__name__)
 
     if request.method != 'POST':
@@ -8226,17 +10313,53 @@ def sync_all_mail(request):
 
     mode = request.POST.get('mode') or request.GET.get('mode') or 'latest'
     is_full = (mode == 'full')
+    offset = int(request.POST.get('offset', 0) or request.GET.get('offset', 0) or 0)
+
+    import tempfile
+    lock_file = os.path.join(tempfile.gettempdir(), 'mes_email_sync.lock')
+    if offset == 0 and os.path.exists(lock_file):
+        try:
+            with open(lock_file, 'r') as f:
+                ts = float(f.read().strip())
+            if time.time() - ts < 45:
+                return JsonResponse({
+                    'status': 'info',
+                    'message': 'A sync is already in progress on the server. Please wait a moment...',
+                    'total_synced': 0,
+                    'has_more': False
+                })
+        except Exception:
+            pass
+
+    try:
+        with open(lock_file, 'w') as f:
+            f.write(str(time.time()))
+    except Exception:
+        pass
 
     rfq_synced = 0
     rfq_err = None
     email_saved = 0
     email_skipped = 0
     email_err = None
+    has_more = False
+    inbox_total = 0
 
     imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
     imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
     imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
     imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+
+    if not imap_user or not imap_password:
+        try:
+            from .email_config_utils import load_email_settings_to_runtime
+            load_email_settings_to_runtime()
+            imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
+            imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
+            imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
+            imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+        except Exception:
+            pass
 
     mail_client = None
     try:
@@ -8248,43 +10371,87 @@ def sync_all_mail(request):
         mail_client = None
 
     try:
-        # 1. Sync RFQ & Reply Mail
-        try:
-            from .email_services import sync_rfq_inbox
-            scan_limit = 2000 if is_full else 300
-            rfq_synced, rfq_err = sync_rfq_inbox(rfq=None, mail=mail_client, scan_limit=scan_limit)
-        except Exception as e:
-            logger.exception("RFQ sync failed during unified sync: %s", e)
-            rfq_err = str(e)
+        from email_classifier.models import EmailRecord
+        from rfq.models import RFQEmailMessage
+
+        # Determine if fresh database (first sync) or incremental sync for new emails only
+        latest_email = EmailRecord.objects.order_by('-received_at').first()
+        if latest_email and latest_email.received_at:
+            # Make both datetimes timezone-aware before subtracting
+            latest_dt = latest_email.received_at
+            if timezone.is_naive(latest_dt):
+                latest_dt = timezone.make_aware(latest_dt)
+            days_since = max(1, (timezone.now() - latest_dt).days)
+            # Add 7 days safety buffer so emails from recent days are always included
+            email_since_days = min(days_since + 7, 120)
+        else:
+            # Fresh link / First time: sync 3 to 4 months (120 days)
+            email_since_days = 120
+
+        latest_rfq_msg = RFQEmailMessage.objects.order_by('-created_at').first()
+        if latest_rfq_msg and (latest_rfq_msg.sent_at or latest_rfq_msg.created_at):
+            latest_rfq_dt = latest_rfq_msg.sent_at or latest_rfq_msg.created_at
+            if timezone.is_naive(latest_rfq_dt):
+                latest_rfq_dt = timezone.make_aware(latest_rfq_dt)
+            rfq_days = max(1, (timezone.now() - latest_rfq_dt).days)
+            rfq_since_days = min(rfq_days + 7, 120)
+            rfq_scan_limit = 500
+        else:
+            # Fresh link / First time: sync 3 to 4 months (120 days)
+            rfq_since_days = 120
+            rfq_scan_limit = 2000
+
+        # 1. Sync RFQ & Reply Mail (only executed on initial batch offset == 0 to save bandwidth)
+        if offset == 0:
+            try:
+                from .email_services import sync_rfq_inbox
+                scan_limit = 2000 if is_full else rfq_scan_limit
+                rfq_synced, rfq_err = sync_rfq_inbox(rfq=None, mail=mail_client, scan_limit=scan_limit, since_days=rfq_since_days)
+            except Exception as e:
+                logger.exception("RFQ sync failed during unified sync: %s", e)
+                rfq_err = str(e)
+                if mail_client:
+                    try:
+                        mail_client.logout()
+                    except Exception:
+                        pass
+                    mail_client = None
 
         # 2. Sync EMAILS classifier inbox
+        # Always use a fresh independent IMAP connection for email classification
+        # to avoid stale state from the shared mail_client used by RFQ sync above
         try:
             from email_classifier.services.imap_reader import fetch_all_messages
             from email_classifier.services.classifier_service import get_classifier
-            from email_classifier.models import EmailRecord
 
             classifier = get_classifier()
             BATCH_SIZE = 50
-            MAX_NEW_PER_SYNC = 150 if is_full else 50
-            offset = 0
-            empty_batches = 0
+            # Time-budget per request: 16 seconds to guarantee zero web-server timeouts
+            MAX_TIME_SECONDS = 16
+            MAX_NEW_PER_SYNC = 80
+            sync_start_time = time.time()
+            # Always start from offset=0 (newest emails first) each sync call
+            email_offset = 0
 
-            while email_saved < MAX_NEW_PER_SYNC:
+            while (time.time() - sync_start_time) < MAX_TIME_SECONDS and email_saved < MAX_NEW_PER_SYNC:
                 try:
+                    # Use mail_client=None so fetch_all_messages opens its own fresh connection
                     messages_list, inbox_total = fetch_all_messages(
-                        offset=offset, limit=BATCH_SIZE, mail_client=mail_client
+                        offset=email_offset, limit=BATCH_SIZE, mail_client=None, since_days=email_since_days
                     )
                 except Exception as fetch_err:
-                    logger.warning("fetch_all_messages failed at offset %d: %s", offset, fetch_err)
+                    logger.exception("fetch_all_messages failed at offset %d: %s", email_offset, fetch_err)
+                    email_err = str(fetch_err)
                     break
 
                 if not messages_list:
-                    if not is_full:
+                    # Batch had no NEW emails (all already in DB or truly no emails in range)
+                    email_offset += BATCH_SIZE
+                    if email_offset >= inbox_total:
                         break
-                    empty_batches += 1
-                    if empty_batches >= 3 or offset >= inbox_total:
+                    # Stop after first empty batch when we have existing data — we are up to date
+                    if EmailRecord.objects.exists():
                         break
-                    offset += BATCH_SIZE
                     continue
 
                 messages_list.sort(key=lambda x: x.get('date') or timezone.now(), reverse=True)
@@ -8294,7 +10461,6 @@ def sync_all_mail(request):
                     EmailRecord.objects.filter(imap_uid__in=uids_in_batch).values_list('imap_uid', flat=True)
                 )
 
-                batch_new = 0
                 for message in messages_list:
                     if message['uid'] in existing_uids:
                         email_skipped += 1
@@ -8305,41 +10471,54 @@ def sync_all_mail(request):
                         result = classifier.classify(
                             subject=message['subject'], body=message['body'], sender=message['sender'],
                         )
-                        EmailRecord.objects.create(
-                            sender=message['sender'],
-                            subject=message['subject'],
-                            body=message['body'],
-                            source='imap',
+                        record, created = EmailRecord.objects.get_or_create(
                             imap_uid=message['uid'],
-                            received_at=message.get('date') or timezone.now(),
-                            ai_category=result['category'],
-                            confidence=result['confidence'],
-                            reason=result['reason'],
-                            important_details=result.get('important_details', ''),
-                            has_attachments=message.get('has_attachments', False),
-                            attachment_names=message.get('attachment_names', ''),
+                            defaults={
+                                'sender': message['sender'],
+                                'subject': message['subject'],
+                                'body': message['body'],
+                                'source': 'imap',
+                                'received_at': message.get('date') or timezone.now(),
+                                'ai_category': result['category'],
+                                'confidence': result['confidence'],
+                                'reason': result['reason'],
+                                'important_details': result.get('important_details', ''),
+                                'has_attachments': message.get('has_attachments', False),
+                                'attachment_names': message.get('attachment_names', ''),
+                            }
                         )
-                        email_saved += 1
-                        batch_new += 1
+                        if created:
+                            email_saved += 1
+                        else:
+                            email_skipped += 1
                     except Exception as e:
                         logger.exception('Failed to classify message uid %s: %s', message.get('uid'), e)
 
-                offset += BATCH_SIZE
-                if offset >= inbox_total:
+                email_offset += BATCH_SIZE
+                if email_offset >= inbox_total:
                     break
 
-                if not is_full and batch_new == 0:
-                    break
+            if email_offset < inbox_total and (time.time() - sync_start_time) >= MAX_TIME_SECONDS:
+                has_more = True
 
         except Exception as e:
             logger.exception("Email classifier sync failed during unified sync: %s", e)
             email_err = str(e)
 
-
+    except Exception as exc:
+        logger.exception("Unified mail sync general exception: %s", exc)
+        if not email_err:
+            email_err = str(exc)
     finally:
         if mail_client:
             try:
                 mail_client.logout()
+            except Exception:
+                pass
+        if not has_more:
+            try:
+                if os.path.exists(lock_file):
+                    os.remove(lock_file)
             except Exception:
                 pass
 
@@ -8364,7 +10543,11 @@ def sync_all_mail(request):
         'message': ' '.join(msg_parts),
         'rfq_synced': rfq_synced,
         'email_saved': email_saved,
-        'total_synced': total_synced
+        'total_synced': total_synced,
+        'has_more': has_more,
+        'next_offset': offset if has_more else 0,
+        'inbox_total': inbox_total,
+        'remaining': max(0, inbox_total - offset) if has_more else 0
     })
 
 
@@ -8513,7 +10696,8 @@ def send_supplier_email_reply(request, dpr_id):
     supplier_id = request.POST.get('supplier_id')
     po_number = request.POST.get('po_number')
     delivery_address = request.POST.get('delivery_address') or 'hosur'
-    reply_attachment = request.FILES.get('reply_attachment')
+    reply_attachments = request.FILES.getlist('reply_attachment')
+    reply_attachment = reply_attachments[0] if reply_attachments else request.FILES.get('reply_attachment')
 
     if not to_emails_raw:
         return JsonResponse({'status': 'error', 'message': 'Recipient email address (To) is required.'}, status=400)
@@ -8546,7 +10730,14 @@ def send_supplier_email_reply(request, dpr_id):
         except Exception as exc:
             logger.warning(f"Could not auto-attach Supplier PO PDF to reply: {exc}")
 
-    if reply_attachment:
+    if reply_attachments:
+        for r_att in reply_attachments:
+            attachments.append((
+                r_att.name,
+                r_att.read(),
+                getattr(r_att, 'content_type', 'application/octet-stream')
+            ))
+    elif reply_attachment:
         attachments.append((
             reply_attachment.name,
             reply_attachment.read(),
@@ -8705,7 +10896,8 @@ def send_invoice_email(request):
     recipient_email = request.POST.get('recipient_email', '').strip()
     subject = request.POST.get('email_subject', '').strip()
     body = request.POST.get('email_body', '').strip()
-    extra_attachment = request.FILES.get('extra_attachment')
+    extra_attachments = request.FILES.getlist('extra_attachment')
+    extra_attachment = extra_attachments[0] if extra_attachments else request.FILES.get('extra_attachment')
 
     from products.models import CustomerProduct
     products = list(CustomerProduct.objects.select_related('dpr', 'dpr__customer').filter(id__in=product_ids))
@@ -8727,16 +10919,16 @@ def send_invoice_email(request):
     missing_email_customers = []
     messages_to_send = []
 
-    attachment_data = None
-    if extra_attachment:
+    attachment_datas = []
+    for ea in (extra_attachments if extra_attachments else ([extra_attachment] if extra_attachment else [])):
         try:
-            attachment_data = (
-                extra_attachment.name,
-                extra_attachment.read(),
-                getattr(extra_attachment, 'content_type', None) or 'application/octet-stream'
-            )
+            attachment_datas.append((
+                ea.name,
+                ea.read(),
+                getattr(ea, 'content_type', None) or 'application/octet-stream'
+            ))
         except Exception:
-            attachment_data = None
+            pass
 
     for cust, items in customer_groups.items():
         cust_email = (cust.email or '').strip()
@@ -8776,8 +10968,8 @@ def send_invoice_email(request):
         )
         email.content_subtype = "html"
 
-        if attachment_data:
-            email.attach(*attachment_data)
+        for att_data in attachment_datas:
+            email.attach(*att_data)
 
         messages_to_send.append(email)
         sent_details.append(f"{cust.customer_name} ({', '.join(valid_to_emails)})")
@@ -8924,7 +11116,8 @@ def send_supplier_invoice_email(request):
     recipient_email = request.POST.get('recipient_email', '').strip()
     subject = request.POST.get('email_subject', '').strip()
     body = request.POST.get('email_body', '').strip()
-    extra_attachment = request.FILES.get('extra_attachment')
+    extra_attachments = request.FILES.getlist('extra_attachment')
+    extra_attachment = extra_attachments[0] if extra_attachments else request.FILES.get('extra_attachment')
 
     products = list(SupplierProduct.objects.select_related('supplier', 'customer_product', 'customer_product__dpr').filter(id__in=product_ids))
     if not products:
@@ -8944,16 +11137,16 @@ def send_supplier_invoice_email(request):
     missing_email_suppliers = []
     messages_to_send = []
 
-    attachment_data = None
-    if extra_attachment:
+    attachment_datas = []
+    for ea in (extra_attachments if extra_attachments else ([extra_attachment] if extra_attachment else [])):
         try:
-            attachment_data = (
-                extra_attachment.name,
-                extra_attachment.read(),
-                getattr(extra_attachment, 'content_type', None) or 'application/octet-stream'
-            )
+            attachment_datas.append((
+                ea.name,
+                ea.read(),
+                getattr(ea, 'content_type', None) or 'application/octet-stream'
+            ))
         except Exception:
-            attachment_data = None
+            pass
 
     for supp, items in supplier_groups.items():
         supp_email = (supp.email or '').strip()
@@ -8993,8 +11186,8 @@ def send_supplier_invoice_email(request):
         )
         email.content_subtype = "html"
 
-        if attachment_data:
-            email.attach(*attachment_data)
+        for att_data in attachment_datas:
+            email.attach(*att_data)
 
         messages_to_send.append(email)
         sent_details.append(f"{supp.supplier_name} ({', '.join(valid_to_emails)})")
@@ -9528,3 +11721,273 @@ def delete_supplier_datasheet(request, datasheet_id):
         except SupplierDatasheet.DoesNotExist:
             messages.error(request, 'Rate card not found.')
     return redirect('supplier_rate_cards')
+
+
+@login_required
+def dpr_bunch_documents(request, dpr_id):
+    from dpr.models import DPR, DPRBunchDocument
+    from pathlib import PurePath
+    try:
+        dpr = DPR.objects.select_related('customer').get(pk=dpr_id)
+    except DPR.DoesNotExist:
+        return JsonResponse({'status': 'error', 'message': 'DPR not found.'}, status=404)
+
+    if request.method == 'GET':
+        docs = dpr.bunch_documents.all().order_by('-uploaded_at')
+        docs_by_type = {
+            'rfq_screenshot': [],
+            'quotation': [],
+            'customer_po': [],
+            'vendor_price': [],
+            'drawing': [],
+        }
+        for d in docs:
+            docs_by_type.setdefault(d.doc_type, []).append({
+                'id': d.id,
+                'name': d.file_name or (PurePath(d.file.name).name if d.file else 'Document'),
+                'url': d.file.url if d.file else '',
+                'uploaded_at': timezone.localtime(d.uploaded_at).strftime('%d %b %Y, %H:%M') if d.uploaded_at else '',
+            })
+
+        return JsonResponse({
+            'status': 'ok',
+            'dpr_id': dpr.id,
+            'serial_number': dpr.serial_number or f"DPR-{dpr.id}",
+            'customer_name': dpr.customer.customer_name if dpr.customer else '',
+            'documents': docs_by_type,
+        })
+
+    elif request.method == 'POST':
+        field_mapping = {
+            'rfq_screenshots': 'rfq_screenshot',
+            'quotation': 'quotation',
+            'customer_po': 'customer_po',
+            'vendor_price_details': 'vendor_price',
+            'drawings': 'drawing',
+        }
+
+        saved_count = 0
+        for form_field, doc_type in field_mapping.items():
+            files = request.FILES.getlist(form_field)
+            for f in files:
+                doc = DPRBunchDocument(
+                    dpr=dpr,
+                    doc_type=doc_type,
+                    file=f,
+                    file_name=f.name
+                )
+                doc.save()
+                saved_count += 1
+
+        return JsonResponse({
+            'status': 'ok',
+            'saved_count': saved_count,
+            'message': f'Successfully uploaded {saved_count} document(s).' if saved_count > 0 else 'No new files selected.'
+        })
+
+    return JsonResponse({'status': 'error', 'message': 'Invalid method.'}, status=405)
+
+
+@login_required
+@login_required
+def get_email_record_detail(request, record_id):
+    """Return JSON details of an email record for modals in DPR view."""
+    from email_classifier.models import EmailRecord
+    from urllib.parse import quote
+    try:
+        record = EmailRecord.objects.get(pk=record_id)
+    except EmailRecord.DoesNotExist:
+        return JsonResponse({'error': 'Email not found'}, status=404)
+
+    attachments = []
+    if record.attachments_list:
+        for att in record.attachments_list:
+            attachments.append({
+                'name': att,
+                'url': f"/email-classifier/emails/{record.id}/attachment/?file={quote(att)}"
+            })
+
+    cat_display = record.get_displayed_category_display() if hasattr(record, 'get_displayed_category_display') else record.displayed_category
+
+    return JsonResponse({
+        'id': record.id,
+        'subject': record.subject or '(No Subject)',
+        'sender': record.sender or 'Unknown',
+        'received_at': record.received_at.strftime('%d %b %Y, %H:%M') if record.received_at else '',
+        'category': cat_display or 'Purchase Order',
+        'body': record.body or 'No message body text.',
+        'attachments': attachments,
+    })
+
+
+def delete_dpr_bunch_document(request, doc_id):
+    from dpr.models import DPRBunchDocument
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Invalid method.'}, status=405)
+
+    try:
+        doc = DPRBunchDocument.objects.get(pk=doc_id)
+        if doc.file:
+            try:
+                doc.file.delete(save=False)
+            except Exception:
+                pass
+        doc.delete()
+        return JsonResponse({'status': 'ok', 'message': 'Document deleted successfully.'})
+    except DPRBunchDocument.DoesNotExist:
+        return JsonResponse({'status': 'error', 'message': 'Document not found.'}, status=404)
+
+
+def email_settings_view(request):
+    if not request.user.is_authenticated or not (request.user.is_superuser or getattr(request.user, 'role', '') == 'ADMIN'):
+        messages.error(request, "Access restricted to administrators only.")
+        return redirect('dashboard')
+
+    from .models import EmailConfiguration
+    from .email_config_utils import (
+        encrypt_secret, decrypt_secret,
+        test_smtp_connection, test_imap_connection,
+        load_email_settings_to_runtime
+    )
+
+    config = EmailConfiguration.objects.filter(is_active=True).first()
+    if not config:
+        config = EmailConfiguration.objects.first()
+        if not config:
+            config = EmailConfiguration.objects.create(
+                smtp_host='mail.mesinstruments.co.in',
+                smtp_port=465,
+                email_user='info@mesinstruments.co.in',
+                use_ssl=True,
+                use_tls=False,
+                default_from_email='info@mesinstruments.co.in',
+                imap_host='mail.mesinstruments.co.in',
+                imap_port=993,
+                is_active=True
+            )
+
+    if request.method == 'POST':
+        action = request.POST.get('action', 'save')
+
+        if action == 'test_smtp':
+            host = request.POST.get('smtp_host', config.smtp_host).strip()
+            port = request.POST.get('smtp_port', config.smtp_port)
+            user = request.POST.get('email_user', config.email_user).strip()
+            password = request.POST.get('email_password', '').strip() or config.get_password()
+            use_ssl = (request.POST.get('use_ssl') in ['on', 'true', True])
+            use_tls = (request.POST.get('use_tls') in ['on', 'true', True])
+
+            ok, msg = test_smtp_connection(host, port, user, password, use_ssl, use_tls)
+            return JsonResponse({'status': 'ok' if ok else 'error', 'message': msg})
+
+        elif action == 'test_imap':
+            host = request.POST.get('imap_host', config.imap_host).strip()
+            port = request.POST.get('imap_port', config.imap_port)
+            user = request.POST.get('email_user', config.email_user).strip()
+            password = request.POST.get('email_password', '').strip() or config.get_password()
+
+            ok, msg = test_imap_connection(host, port, user, password)
+            return JsonResponse({'status': 'ok' if ok else 'error', 'message': msg})
+
+        elif action == 'send_test_email':
+            test_recipient = request.POST.get('test_recipient', '').strip()
+            if not test_recipient:
+                return JsonResponse({'status': 'error', 'message': 'Please enter a test recipient email.'})
+
+            from django.core.mail import EmailMessage, get_connection
+            from django.utils import timezone
+
+            host = request.POST.get('smtp_host', config.smtp_host).strip()
+            port = int(request.POST.get('smtp_port', config.smtp_port))
+            user = request.POST.get('email_user', config.email_user).strip()
+            password = request.POST.get('email_password', '').strip() or config.get_password()
+            use_ssl = (request.POST.get('use_ssl') in ['on', 'true', True])
+            use_tls = (request.POST.get('use_tls') in ['on', 'true', True])
+            sender = request.POST.get('default_from_email', user).strip() or user
+
+            try:
+                conn = get_connection(
+                    host=host, port=port, username=user, password=password,
+                    use_ssl=use_ssl, use_tls=use_tls, timeout=15
+                )
+                msg = EmailMessage(
+                    subject="DPR System - SMTP Test Email",
+                    body=f"Hello!\n\nThis is a verification email from DPR System.\nYour SMTP settings for {user} are working properly.\n\nTimestamp: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}",
+                    from_email=sender,
+                    to=[test_recipient],
+                    connection=conn
+                )
+                msg.send()
+                return JsonResponse({'status': 'ok', 'message': f'Test email sent successfully to {test_recipient}!'})
+            except Exception as e:
+                return JsonResponse({'status': 'error', 'message': f'Failed to send test email: {str(e)}'})
+
+        elif action == 'save':
+            config.smtp_host = request.POST.get('smtp_host', 'mail.mesinstruments.co.in').strip()
+            config.smtp_port = int(request.POST.get('smtp_port', 465))
+            config.email_user = request.POST.get('email_user', '').strip()
+            new_password = request.POST.get('email_password', '').strip()
+            if new_password:
+                config.set_password(new_password)
+            config.use_ssl = (request.POST.get('use_ssl') in ['on', 'true', True])
+            config.use_tls = (request.POST.get('use_tls') in ['on', 'true', True])
+            config.default_from_email = request.POST.get('default_from_email', config.email_user).strip() or config.email_user
+            config.imap_host = request.POST.get('imap_host', 'mail.mesinstruments.co.in').strip()
+            config.imap_port = int(request.POST.get('imap_port', 993))
+            config.is_active = True
+            config.save()
+
+            load_email_settings_to_runtime()
+
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST.get('ajax') == 'true':
+                return JsonResponse({'status': 'ok', 'message': 'Email configuration saved and activated successfully.'})
+
+            messages.success(request, "Email configuration saved and activated successfully.")
+            return redirect('email_settings')
+
+    current_password = config.get_password() if config else ''
+    return render(request, 'email_settings.html', {
+        'config': config,
+        'has_password': bool(config and config.encrypted_password),
+        'current_password': current_password,
+    })
+
+
+
+@login_required
+@role_required('APP_ENGINEER')
+def ae_section_details(request, section):
+    """Dedicated Today & Total detail page for Application Engineer (email, rfq, dpr)."""
+    section = (section or '').strip().lower()
+    if section not in ('email', 'rfq', 'dpr'):
+        return redirect('dashboard')
+
+    today = timezone.localdate()
+    today_items = []
+    total_items = []
+
+    if section == 'email':
+        from email_classifier.models import EmailRecord
+        ae_cats = ['Quotation Request', 'Purchase Order']
+        base_qs = EmailRecord.objects.filter(
+            Q(final_category__in=ae_cats) |
+            ((Q(final_category__isnull=True) | Q(final_category='')) & Q(ai_category__in=ae_cats))
+        ).order_by('-received_at')
+        today_items = base_qs.filter(received_at__date=today)
+        total_items = base_qs
+    elif section == 'rfq':
+        base_qs = RFQ.objects.select_related('customer').order_by('-created_at')
+        today_items = base_qs.filter(created_at__date=today)
+        total_items = base_qs
+    elif section == 'dpr':
+        base_qs = DPR.objects.select_related('customer').order_by('-created_at')
+        today_items = base_qs.filter(created_at__date=today)
+        total_items = base_qs
+
+    return render(request, 'ae_section_details.html', {
+        'section': section,
+        'today_items': today_items,
+        'total_items': total_items,
+        'today_count': today_items.count(),
+        'total_count': total_items.count(),
+    })

@@ -25,13 +25,15 @@
                         <input type="password" name="password" class="form-control">
                     </div>
 
+                    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
                     <div class="mb-3">
-                        <label>User Type</label>
-
-                        <select name="user_type" class="form-control">
-                            <option value="user">User</option>
-                            <option value="admin">Admin</option>
+                        <label class="form-label" for="accountRole">Account role</label>
+                        <select name="role" id="accountRole" class="form-select" required>
+                            {% for role_value, role_label in role_choices %}
+                            <option value="{{ role_value }}" {% if selected_role == role_value %}selected{% endif %}>{{ role_label|title }}</option>
+                            {% endfor %}
                         </select>
+                        <div class="form-text">Choose Employee for a login limited to its linked employee record.</div>
                     </div>
 
                     <button type="submit" class="btn btn-success w-100">

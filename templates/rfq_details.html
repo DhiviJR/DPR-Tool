@@ -155,7 +155,7 @@
                             {% endfor %}
                         {% endif %}
                     </div>
-                    <div class="row g-3 align-items-end">
+                    <div class="row g-3 align-items-start">
                         <div class="col-lg-2">
                             <label class="form-label">RFQ No</label>
                             <input type="text" class="form-control" id="rfqNoDisplay" value="{{ next_rfq_no|default:'Auto Generated' }}" readonly>
@@ -166,34 +166,79 @@
                         </div>
                         <div class="col-lg-2">
                             <label class="form-label">Region *</label>
-                            <select id="rfqRegion" class="form-select" required>
+                            <select id="rfqRegion" class="form-select" data-add-new-url="{% url 'region_details' %}" data-add-new-label="Region" required>
                                 <option value="">Select Region</option>
                                 <option value="Chennai">Chennai</option>
                                 <option value="Hosur">Hosur</option>
+                                <option value="Coimbatore">Coimbatore</option>
                             </select>
-                        </div>
-                        <div class="col-lg-2">
-                            <label class="form-label">Customer *</label>
-                            <select name="customer_id" id="rfqCustomer" class="form-select" required>
-                                <option value="">Select Customer</option>
-                                {% for customer in customers %}
-                                <option value="{{ customer.id }}" data-region="{{ customer.region|default:'' }}">{{ customer.customer_name }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="col-lg-2">
-                            <label class="form-label">Enquiry Details *</label>
-                            <input type="text" name="enquiry_details" id="rfqEnquiryDetails" class="form-control" required>
-                        </div>
-                        <div class="col-lg-2">
-                            <label class="form-label">Remarks</label>
-                            <input type="text" name="remarks" id="rfqRemarks" class="form-control">
                         </div>
                         <div class="col-lg-3">
+                            <label class="form-label">Customer *</label>
+                            <select name="customer_id" id="rfqCustomer" class="form-select" data-add-new-url="{% url 'customer_details' %}" data-add-new-label="Customer" required>
+                                <option value="">Select Customer</option>
+                                {% for customer in customers %}
+                                <option value="{{ customer.id }}" 
+                                        data-region="{{ customer.region|default:'' }}" 
+                                        data-address="{{ customer.address_single_line|default:'' }}"
+                                        data-users="{{ customer.users_display_str|default:'' }}"
+                                        data-users-json="{{ customer.users_data_json|escape }}">
+                                    {{ customer.customer_name }}
+                                </option>
+                                {% endfor %}
+                            </select>
+                            <input type="hidden" id="rfqCustomerAddress" name="customer_address" value="">
+                            <div id="rfqCustomerAddressBox" class="mt-1 d-none" style="font-size: 0.75rem; color: #4b5563; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 4px 8px; line-height: 1.35; cursor: pointer; user-select: none;" title="Click to view full address">
+                                <div class="d-flex align-items-start gap-1">
+                                    <i class="bi bi-geo-alt text-danger flex-shrink-0 mt-0.5"></i>
+                                    <div class="flex-grow-1" style="min-width: 0;">
+                                        <span id="rfqCustomerAddressDisplay" class="d-block" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></span>
+                                    </div>
+                                    <span id="rfqCustomerAddressToggleHint" class="badge bg-light text-secondary border px-1 py-0 ms-1 flex-shrink-0 d-none" style="font-size: 0.65rem; font-weight: 500;">
+                                        <span class="hint-text">More</span> <i class="bi bi-chevron-down"></i>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-3" id="rfqUserSelectCol">
+                            <label class="form-label">User Details</label>
+                            <div class="user-multi-select-container position-relative">
+                                <div class="form-control d-flex align-items-center justify-content-between p-2 user-multi-select-trigger" 
+                                     id="rfqUserMultiTrigger" tabindex="0" role="button" title="Click to select user(s)" style="cursor: pointer; min-height: 38px;">
+                                    <span class="text-truncate user-multi-select-label text-muted" id="rfqUserMultiLabel">Select user(s)...</span>
+                                    <i class="bi bi-chevron-down ms-1 text-secondary" style="font-size: 0.75rem;"></i>
+                                </div>
+                                <input type="hidden" name="customer_users" id="rfqCustomerUsers" value="">
+                                <input type="hidden" name="customer_user_ids" id="rfqCustomerUserIds" value="">
+                                <div class="user-multi-select-dropdown shadow-lg p-2 d-none" id="rfqUserMultiDropdown" 
+                                     style="position: absolute; top: 100%; left: 0; right: 0; z-index: 1060; background: #fff; border: 1px solid #ced4da; border-radius: 6px; max-height: 220px; overflow-y: auto;">
+                                    <div id="rfqUserMultiOptions" class="d-flex flex-column gap-1">
+                                        <div class="text-muted small px-2 py-1">Please select a customer first</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-3 offset-lg-9 d-none" id="rfqUserNotFoundNotice" role="status">
+                            <div class="d-inline-flex align-items-start gap-1 rounded-2 px-2 py-1" style="font-size: 0.7rem; line-height: 1.3; color: #7a4b00; background: #fff6e5; border: 1px solid #ffe2b0;">
+                                <i class="bi bi-info-circle-fill flex-shrink-0" style="font-size: 0.68rem; margin-top: 2px;"></i>
+                                <span>User not found for this customer &mdash; showing all users from User Masters.</span>
+                            </div>
+                        </div>
+                        <div class="col-lg-4">
+                            <label class="form-label">Enquiry Details *</label>
+                            <textarea name="enquiry_details" id="rfqEnquiryDetails" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Enter enquiry details..." style="min-height: 38px; resize: vertical; overflow-y: hidden;" required></textarea>
+                        </div>
+                        <div class="col-lg-4">
+                            <label class="form-label">Remarks</label>
+                            <textarea name="remarks" id="rfqRemarks" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Enter remarks..." style="min-height: 38px; resize: vertical; overflow-y: hidden;"></textarea>
+                        </div>
+                        <div class="col-lg-4">
                             <label class="form-label">Attachment</label>
-                            <input type="file" name="attachment" id="rfqAttachment" class="form-control">
+                            <input type="file" name="attachment" id="rfqAttachment" class="form-control" multiple>
                             <div id="rfqCurrentAttachment" class="form-text mt-1 d-none">
-                                Current Attachment: <a id="rfqAttachmentLink" href="" target="_blank" class="fw-bold text-decoration-underline text-primary"></a>
+                                <span class="fw-semibold">Current Attachment(s):</span>
+                                <div id="rfqCurrentAttachmentList" class="d-flex flex-wrap gap-1 mt-1"></div>
+                                <a id="rfqAttachmentLink" href="" target="_blank" class="fw-bold text-decoration-underline text-primary d-none"></a>
                             </div>
                         </div>
                         <div class="col-12">
@@ -225,7 +270,7 @@
                                             <td>
                                                  <input type="hidden" name="product_id[]" value="">
                                                  <input type="hidden" name="product_specifications[]" class="rfq-product-spec-input" value="">
-                                                 <input type="text" name="product_name[]" class="form-control" required>
+                                                 <textarea name="product_name[]" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Enter product name..." style="min-height: 31px; resize: vertical; overflow-y: hidden;" required></textarea>
                                                  <div class="d-flex align-items-center justify-content-between mt-1">
                                                      <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none rfq-edit-spec-btn" style="font-size: 0.78rem;">
                                                          <i class="bi bi-sliders me-1"></i>Params / Specs <span class="text-danger fw-bold">*</span>
@@ -267,7 +312,7 @@
                                                 </div>
                                             </td>
                                             <td><input type="number" step="0.01" name="value[]" class="form-control rfq-value" readonly disabled><div class="rfq-supplier-value-list small mt-1 d-none"></div></td>
-                                            <td><input type="text" name="product_remarks[]" class="form-control"></td>
+                                            <td><textarea name="product_remarks[]" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Remarks..." style="min-height: 31px; resize: vertical; overflow-y: hidden;"></textarea></td>
                                             <td>
                                                 <button type="button" class="btn btn-outline-danger btn-sm rfq-remove-product">
                                                     <i class="bi bi-trash"></i>
@@ -353,13 +398,14 @@
                             <input type="file"
                                    name="supplier_email_attachment"
                                    id="supplierEmailAttachment"
-                                   class="form-control">
+                                   class="form-control"
+                                   multiple>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-semibold">Email Body</label>
                             <textarea name="supplier_email_body"
                                       id="supplierEmailBody"
-                                      class="form-control"
+                                      class="form-control js-auto-expand"
                                       rows="9">{{ default_supplier_email_body }}</textarea>
                             <div class="form-text">
                                 Available placeholders: {supplier_name}, {rfq_no}, {customer_name}, {enquiry_details}, {products}
@@ -457,6 +503,11 @@
         </a>
     </li>
     <li>
+        <a class="nav-link {% if status_filter == 'today' %}active{% endif %}" href="?status=today">
+            Today <span class="badge {% if status_filter == 'today' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.today }}</span>
+        </a>
+    </li>
+    <li>
         <a class="nav-link {% if status_filter == 'pending' %}active{% endif %}" href="?status=pending">
             Quote Pending <span class="badge {% if status_filter == 'pending' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.pending }}</span>
         </a>
@@ -496,7 +547,7 @@
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table id="rfqTable" class="table table-hover align-middle mb-0" style="min-width: 1400px;">
+            <table id="rfqTable" class="table table-hover align-middle mb-0" style="min-width: 1180px;">
                 <thead>
                     <tr>
                         <th class="sortable" data-col="0" data-sort-type="number">S.No <i class="sort-icon bi bi-arrow-down-up"></i></th>
@@ -644,7 +695,19 @@
                                     </a>
                                 {% endif %}
 
-                                {% if rfq.attachment %}
+                                {% if rfq.all_attachments %}
+                                    <div class="d-flex flex-column gap-1 mt-1">
+                                        {% for att in rfq.all_attachments %}
+                                        <a href="{{ att.url }}"
+                                           class="text-decoration-none text-secondary small d-inline-flex align-items-center gap-1"
+                                           target="_blank"
+                                           title="View Uploaded Enquiry Document ({{ att.file_name }})">
+                                            <i class="bi bi-paperclip"></i>
+                                            <span>{{ att.file_name|default:"Enquiry Document" }}</span>
+                                        </a>
+                                        {% endfor %}
+                                    </div>
+                                {% elif rfq.attachment %}
                                     <a href="{{ rfq.attachment.url }}"
                                        class="text-decoration-none text-secondary small d-inline-flex align-items-center gap-1 mt-1"
                                        target="_blank"
@@ -654,7 +717,7 @@
                                     </a>
                                 {% endif %}
 
-                                {% if not rfq.quotation_records_display and not rfq.quotation_prepared and not rfq.attachment %}
+                                {% if not rfq.quotation_records_display and not rfq.quotation_prepared and not rfq.attachment and not rfq.all_attachments %}
                                     <span class="text-muted small">No attachment</span>
                                 {% endif %}
                             </div>
@@ -672,25 +735,93 @@
                                 </button>
                             </form>
                         </td>
-                        <td data-sort-value="send email" class="text-nowrap" style="min-width: 230px;">
-                            <div class="d-flex align-items-center gap-2 flex-nowrap">
-                                <button type="button"
-                                        class="btn btn-outline-primary btn-sm rfq-send-quotation-email-btn text-nowrap"
-                                        data-rfq-id="{{ rfq.id }}"
-                                        data-rfq-no="{{ rfq.rfq_no }}"
-                                        data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
-                                        {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
-                                    <i class="bi bi-envelope-plus me-1"></i>New Email
-                                </button>
-                                <button type="button"
-                                        class="btn btn-outline-dark btn-sm rfq-email-chain-btn text-nowrap d-inline-flex align-items-center gap-1"
-                                        data-rfq-id="{{ rfq.id }}"
-                                        data-rfq-no="{{ rfq.rfq_no }}">
-                                    <i class="bi bi-reply-all me-1"></i>Reply Email
-                                    {% if rfq.email_messages.count %}
-                                    <span class="badge bg-secondary rounded-pill ms-1">{{ rfq.email_messages.count }}</span>
+                        <td data-sort-value="send email" class="text-nowrap" style="min-width: 190px;" {% if is_app_engineer and rfq.quotation_approval_status == 'PENDING' %}data-pending-approval-rfq-id="{{ rfq.id }}"{% endif %}>
+                            <div class="d-flex flex-column align-items-center">
+                                {% if is_app_engineer %}
+                                <div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">
+                                    {% if rfq.has_sent_email %}
+                                    <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>
+                                    {% elif rfq.quotation_approval_status == 'APPROVED' %}
+                                    <button type="button"
+                                            class="btn btn-primary btn-sm rfq-send-quotation-email-btn text-nowrap fw-semibold shadow-sm"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
+                                            {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
+                                        <i class="bi bi-send me-1"></i>Send Mail
+                                    </button>
+                                    {% elif rfq.quotation_approval_status == 'PENDING' %}
+                                    <span class="badge bg-warning text-dark" style="white-space: normal; max-width: 220px;">
+                                        <i class="bi bi-hourglass-split me-1"></i>Awaiting Admin Approval
+                                    </span>
+                                    {% else %}
+                                    {% if rfq.quotation_approval_status == 'DENIED' %}
+                                    <button type="button"
+                                            class="btn btn-warning text-dark btn-sm rfq-prepare-quotation-btn text-nowrap fw-semibold"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            {% if not rfq.products.exists %}disabled{% endif %}>
+                                        <i class="bi bi-arrow-repeat me-1"></i>Revise Quotation
+                                    </button>
+                                    {% elif not rfq.quotation_prepared %}
+                                    <button type="button"
+                                            class="btn btn-outline-primary btn-sm rfq-prepare-quotation-btn text-nowrap"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            {% if not rfq.products.exists %}disabled{% endif %}>
+                                        <i class="bi bi-file-earmark-text me-1"></i>Prepare Quotation
+                                    </button>
                                     {% endif %}
-                                </button>
+                                    {% if rfq.quotation_prepared and rfq.quotation_approval_status == 'NONE' %}
+                                    <button type="button"
+                                            class="btn btn-success btn-sm text-nowrap js-open-send-approval-modal"
+                                            data-action="{% url 'rfq_send_for_approval' rfq.id %}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-quotations='[{% for q in rfq.quotation_records_display %}{"id":"{{ q.id }}","number":"{{ q.quotation_number|escapejs }}"}{% if not forloop.last %},{% endif %}{% endfor %}]'>
+                                        <i class="bi bi-check2-circle me-1"></i>Send for Approval
+                                    </button>
+                                    {% endif %}
+                                    {% endif %}
+                                </div>
+                                {% if rfq.has_sent_email %}
+                                <div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">
+                                    <i class="bi bi-check-circle me-1"></i>Quotation sent
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'DENIED' %}
+                                <div class="text-danger text-center mt-1" style="font-size: 0.68rem; line-height: 1.15; max-width: 230px;">
+                                    <i class="bi bi-x-circle me-1"></i>Denied{% if rfq.quotation_approval_remarks %}: {{ rfq.quotation_approval_remarks }}{% endif %}
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'APPROVED' %}
+                                <div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">
+                                    <i class="bi bi-patch-check me-1"></i>Approved by admin
+                                </div>
+                                {% elif rfq.quotation_approval_status == 'PENDING' %}
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">Quotation sent to admin for approval</div>
+                                {% else %}
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">Prepare quotation, then send for approval</div>
+                                {% endif %}
+                                {% else %}
+                                <div class="d-flex align-items-center justify-content-center gap-2 flex-nowrap">
+                                    <button type="button"
+                                            class="btn btn-outline-primary btn-sm rfq-send-quotation-email-btn text-nowrap"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-has-sent-email="{% if rfq.has_sent_email %}true{% else %}false{% endif %}"
+                                            {% if not rfq.products.exists or not rfq.has_prices %}disabled{% endif %}>
+                                        <i class="bi bi-envelope-plus me-1"></i>New Email
+                                    </button>
+                                    <button type="button"
+                                            class="btn btn-outline-dark btn-sm rfq-email-chain-btn text-nowrap d-inline-flex align-items-center gap-1"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}">
+                                        <i class="bi bi-reply-all me-1"></i>Reply Email
+                                        {% if rfq.email_count %}
+                                        <span class="badge bg-secondary rounded-pill ms-1">{{ rfq.email_count }}</span>
+                                        {% endif %}
+                                    </button>
+                                </div>
+                                <div class="text-muted text-center mt-1" style="font-size: 0.68rem; line-height: 1.1;">Prepare quotation and send mail</div>
+                                {% endif %}
                             </div>
                         </td>
                     </tr>
@@ -964,16 +1095,23 @@
 
 <div class="modal fade" id="quotationEmailModal" tabindex="-1" aria-labelledby="quotationEmailModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
-        <div class="modal-content">
+        <div class="modal-content border-0 shadow-lg overflow-hidden">
             <form method="post" enctype="multipart/form-data" id="quotationEmailForm">
                 {% csrf_token %}
                 <input type="hidden" name="action" value="send_email">
                 <input type="hidden" name="rfq_id" id="quotationEmailRfqId">
                 <input type="hidden" name="selected_quotation_id" id="quotationEmailSelectedQuotationId">
                 <div id="quotationEmailProductInputs"></div>
-                <div class="modal-header">
-                    <h5 class="modal-title" id="quotationEmailModalLabel">Send Quotation Email</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <div class="modal-header py-2 px-3" style="background: #1e293b; color: #fff;">
+                    <h5 class="modal-title fs-6 fw-bold" id="quotationEmailModalLabel">
+                        <i class="bi bi-envelope-paper me-2"></i>Send Quotation Email
+                    </h5>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm text-white p-1" id="maximizeQuotationEmailBtn" title="Toggle Fullscreen" onclick="const dlg = document.querySelector('#quotationEmailModal .modal-dialog'); const ic = this.querySelector('i'); if(dlg){ dlg.classList.toggle('modal-fullscreen'); const isFs = dlg.classList.contains('modal-fullscreen'); if(ic){ ic.className = isFs ? 'bi bi-fullscreen-exit' : 'bi bi-arrows-fullscreen'; } }">
+                            <i class="bi bi-arrows-fullscreen"></i>
+                        </button>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
                 </div>
                 <div class="modal-body">
                     <div class="row g-3">
@@ -986,16 +1124,24 @@
                             <label class="form-label">Subject *</label>
                             <input type="text" name="quotation_email_subject" id="quotationEmailSubject" class="form-control" required>
                         </div>
+                        <div class="col-md-6">
+                            <label class="form-label">CC</label>
+                            <input type="text" name="cc_emails" id="quotationEmailCc" class="form-control" placeholder="cc1@example.com, cc2@example.com">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">BCC</label>
+                            <input type="text" name="bcc_emails" id="quotationEmailBcc" class="form-control" placeholder="bcc1@example.com, bcc2@example.com">
+                        </div>
                         <div class="col-12">
                             <label class="form-label">Email Body *</label>
-                            <textarea name="quotation_email_body" id="quotationEmailBody" class="form-control" rows="8" required></textarea>
+                            <textarea name="quotation_email_body" id="quotationEmailBody" class="form-control js-auto-expand" rows="8" required></textarea>
                         </div>
                         <div class="col-12">
                             <div class="alert alert-info py-2 mb-0" id="quotationAutoAttachmentNote"></div>
                         </div>
                         <div class="col-12">
                             <label class="form-label">Attachment</label>
-                            <input type="file" name="quotation_email_attachment" id="quotationEmailAttachment" class="form-control">
+                            <input type="file" name="quotation_email_attachment" id="quotationEmailAttachment" class="form-control" multiple>
                             <div class="form-text">Use this if you want to attach a downloaded quotation or any supporting file manually.</div>
                         </div>
                     </div>
@@ -1163,6 +1309,7 @@
                                 <form id="emailReplyForm" enctype="multipart/form-data" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
                                     {% csrf_token %}
                                     <input type="hidden" id="replyParentMessageId" name="parent_message_id" value="">
+                                    <input type="hidden" id="replySelectedQuotationId" name="selected_quotation_id" value="">
                                     <div class="row g-2" style="flex: 1; display: flex; flex-direction: column;">
                                         <div class="col-12">
                                             <div class="row g-2">
@@ -1199,7 +1346,7 @@
                                                 </div>
                                             </div>
                                             <label class="form-label" style="font-size:0.8rem;">Additional Attachment (Optional)</label>
-                                            <input type="file" name="reply_attachment" id="replyAttachment" class="form-control form-control-sm">
+                                            <input type="file" name="reply_attachment" id="replyAttachment" class="form-control form-control-sm" multiple>
                                         </div>
                                     </div>
                                     <div class="mt-3 text-end">
@@ -1228,6 +1375,7 @@
 <script src="{% static 'js/po-table-tools.js' %}?v=3"></script>
 <script>
 const rfqData = JSON.parse(document.getElementById('rfq-data').textContent);
+const IS_APP_ENGINEER = {% if is_app_engineer %}true{% else %}false{% endif %};
 const initialProductTypeSpecs = JSON.parse(document.getElementById('product-types-specs-data')?.textContent || '{}');
 const allProductTypeSpecs = { ...initialProductTypeSpecs };
 function escapeHtml(str) {
@@ -1426,16 +1574,19 @@ function updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload = null) 
         `).join('');
 
         let existingDocHtml = '';
-        if (rfq.attachment_url) {
-            existingDocHtml = `
-                <a href="${rfq.attachment_url}"
+        const atts = (rfq.attachments && rfq.attachments.length > 0)
+            ? rfq.attachments
+            : (rfq.attachment_url ? [{ url: rfq.attachment_url, name: rfq.attachment_name || "Enquiry Document" }] : []);
+        if (atts.length > 0) {
+            existingDocHtml = atts.map(a => `
+                <a href="${a.url}"
                    class="text-decoration-none text-secondary small d-inline-flex align-items-center gap-1 mt-1"
                    target="_blank"
-                   title="View Original Uploaded Enquiry Document">
+                   title="View Uploaded Enquiry Document">
                     <i class="bi bi-paperclip"></i>
-                    <span>${escapeHtml(rfq.attachment_name || "Enquiry Document")}</span>
+                    <span>${escapeHtml(a.name || "Enquiry Document")}</span>
                 </a>
-            `;
+            `).join('');
         }
 
         attachCell.innerHTML = `<div class="d-flex flex-column gap-1">${quotesHtml}${existingDocHtml}</div>`;
@@ -1523,6 +1674,20 @@ document.getElementById('attachQuotationYesBtn')?.addEventListener('click', func
         const hiddenSelId = document.getElementById('quotationEmailSelectedQuotationId');
         if (hiddenSelId && quote && quote.id) {
             hiddenSelId.value = String(quote.id);
+        }
+
+        const productInputs = document.getElementById('quotationEmailProductInputs');
+        if (productInputs) {
+            productInputs.innerHTML = '';
+            (rfq.products || []).forEach(p => {
+                if (p.price_known && p.value > 0) {
+                    const pInput = document.createElement('input');
+                    pInput.type = 'hidden';
+                    pInput.name = 'quotation_product_ids';
+                    pInput.value = p.id;
+                    productInputs.appendChild(pInput);
+                }
+            });
         }
 
         const note = document.getElementById('quotationAutoAttachmentNote');
@@ -1665,21 +1830,48 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
         return;
     }
 
+    for (const r of rows) {
+        const profitEl = r.querySelector('.prepare-quote-mes-profit');
+        const profitVal = parseFloat(profitEl?.value);
+        if (!profitEl || profitEl.value.trim() === '' || isNaN(profitVal)) {
+            alert('Profit % is mandatory for all products.');
+            if (profitEl) profitEl.focus();
+            return;
+        }
+    }
+
     const btn = this;
     const originalText = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving & Downloading...';
 
     const formData = new FormData(form);
-    formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]')?.value || '');
+    const csrfToken = form.querySelector('[name=csrfmiddlewaretoken]')?.value || document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+    if (csrfToken) {
+        formData.set('csrfmiddlewaretoken', csrfToken);
+    }
 
     fetch(`/rfq/${rfqId}/quotation/download/`, {
         method: 'POST',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+        },
         body: formData
     })
     .then(async response => {
+        const contentType = response.headers.get('Content-Type') || '';
         if (!response.ok) {
-            throw new Error(`Download failed (HTTP ${response.status})`);
+            let errMsg = `Download failed (HTTP ${response.status})`;
+            if (contentType.includes('application/json')) {
+                try {
+                    const errData = await response.json();
+                    if (errData && errData.error) errMsg = errData.error;
+                } catch (e) {}
+            }
+            throw new Error(errMsg);
+        }
+        if (!contentType.includes('application/pdf')) {
+            throw new Error('Server did not return a PDF. Please check product rates and try again.');
         }
 
         const quoteId = response.headers.get('X-Quotation-Id');
@@ -1704,6 +1896,7 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
         const snapshotPayload = extractPrepareQuotationSnapshot(form);
         const finalQuoteNo = quoteNo || filename.replace(/\.pdf$/i, '').replace(/_/g, '/');
         updateTableAttachment(rfqId, quoteId, finalQuoteNo, snapshotPayload);
+        clearQuotationDraft();
 
         const quoteNoEl = document.getElementById('docQuoteNo');
         if (quoteNoEl) quoteNoEl.textContent = finalQuoteNo;
@@ -1713,6 +1906,10 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
 
         const modalEl = document.getElementById('prepareQuotationModal');
         bootstrap.Modal.getInstance(modalEl)?.hide();
+
+        if (IS_APP_ENGINEER) {
+            window.setTimeout(function () { window.location.reload(); }, 400);
+        }
     })
     .catch(err => {
         btn.disabled = false;
@@ -1844,8 +2041,8 @@ function addPrepareQuotationRow(product, rate, supplierValue, supplierPriceId = 
         </td>
         <td class="align-top">
             <div class="d-flex align-items-center gap-1 mb-1">
-                <span class="small text-muted" style="font-size:0.72rem;">Profit %:</span>
-                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="" placeholder="0%" style="width: 70px; font-size:0.78rem;">
+                <span class="small text-muted" style="font-size:0.72rem;">Profit % <span class="text-danger">*</span>:</span>
+                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="" placeholder="0%" style="width: 70px; font-size:0.78rem;" required>
             </div>
             <div class="d-flex align-items-center gap-1">
                 <span class="small fw-semibold" style="font-size:0.72rem;">Rate (₹):</span>
@@ -1878,7 +2075,18 @@ document.addEventListener('click', function (e) {
     const rfq = rfqData.find(item => item.id === rfqId);
     if (!row || !rfq) return;
 
-    const selectedItems = getSelectedQuotationItems(row);
+    let selectedItems = getSelectedQuotationItems(row);
+    if (!selectedItems.productIds.length) {
+        // Application Engineer: tick every priced product by default so the
+        // quotation can be prepared in one click.
+        row.querySelectorAll('.rfq-quotation-product:not(:disabled)').forEach(cb => { cb.checked = true; });
+        (rfq.products || []).forEach(p => {
+            const radios = Array.from(row.querySelectorAll(`.rfq-quotation-supplier-price[data-product-id="${p.id}"]`));
+            if (radios.length && !radios.some(r => r.checked)) radios[0].checked = true;
+        });
+        selectedItems = getSelectedQuotationItems(row);
+    }
+
     const validationMessage = validateSelectedQuotationItems(rfq, selectedItems);
     if (validationMessage) {
         showQuotationSelectionWarning(row, 'Cannot Prepare Quotation', validationMessage);
@@ -1886,14 +2094,6 @@ document.addEventListener('click', function (e) {
     }
 
     const selectedCheckboxes = Array.from(row.querySelectorAll('.rfq-quotation-product:checked'));
-    const isRevision = selectedCheckboxes.some(cb => {
-        const pid = cb.value;
-        const checkedRadio = row.querySelector(`.rfq-quotation-supplier-price[data-product-id="${pid}"]:checked`);
-        return cb.dataset.prepared === 'true' || (checkedRadio && checkedRadio.dataset.prepared === 'true');
-    });
-    if (isRevision && !confirm('Prepare revised quotation for the selected product(s)?')) {
-        return;
-    }
 
     row.querySelector('.rfq-quotation-selection-warning')?.remove();
     const form = document.getElementById('prepareQuotationForm');
@@ -2056,9 +2256,77 @@ function addTermRow(text = '') {
     div.innerHTML = `
         <span class="badge bg-light text-dark border prepare-quote-term-num fw-bold" style="min-width: 32px; font-size: 0.78rem;">${index}.</span>
         <input type="text" class="form-control form-control-sm prepare-quote-term-input" name="custom_terms" value="${escapeHtml(text)}" placeholder="Enter condition details..." style="font-size: 0.8rem;">
+        <span class="btn btn-outline-secondary btn-sm px-2 py-0 prepare-quote-drag-handle" style="cursor: grab; font-size: 0.75rem;" title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
         <button type="button" class="btn btn-outline-danger btn-sm px-2 py-0 prepare-quote-remove-term" style="font-size: 0.75rem;" title="Delete term"><i class="bi bi-trash"></i></button>
     `;
     container.appendChild(div);
+    makeTermsDraggable();
+}
+
+function makeTermsDraggable() {
+    const container = document.getElementById('termsListContainer');
+    if (!container || container.dataset.dragInitialized === 'true') return;
+    container.dataset.dragInitialized = 'true';
+
+    let draggedItem = null;
+
+    container.addEventListener('mousedown', function(e) {
+        const handle = e.target.closest('.prepare-quote-drag-handle');
+        if (handle) {
+            const row = handle.closest('.prepare-quote-term-row');
+            if (row) {
+                row.setAttribute('draggable', 'true');
+            }
+        }
+    });
+
+    container.addEventListener('mouseup', function(e) {
+        const rows = container.querySelectorAll('.prepare-quote-term-row');
+        rows.forEach(r => r.removeAttribute('draggable'));
+    });
+
+    container.addEventListener('dragstart', function(e) {
+        const row = e.target.closest('.prepare-quote-term-row');
+        if (!row || !row.hasAttribute('draggable')) {
+            e.preventDefault();
+            return;
+        }
+        draggedItem = row;
+        row.classList.add('opacity-50', 'bg-light');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', '');
+    });
+
+    container.addEventListener('dragend', function(e) {
+        if (draggedItem) {
+            draggedItem.classList.remove('opacity-50', 'bg-light');
+            draggedItem.removeAttribute('draggable');
+            draggedItem = null;
+        }
+        const rows = container.querySelectorAll('.prepare-quote-term-row');
+        rows.forEach(r => r.removeAttribute('draggable'));
+        renumberTerms();
+    });
+
+    container.addEventListener('dragover', function(e) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const targetRow = e.target.closest('.prepare-quote-term-row');
+        if (!targetRow || targetRow === draggedItem) return;
+
+        const bounding = targetRow.getBoundingClientRect();
+        const offset = bounding.y + (bounding.height / 2);
+        if (e.clientY > offset) {
+            targetRow.after(draggedItem);
+        } else {
+            targetRow.before(draggedItem);
+        }
+    });
+
+    container.addEventListener('drop', function(e) {
+        e.preventDefault();
+        renumberTerms();
+    });
 }
 
 function renumberTerms() {
@@ -2076,28 +2344,67 @@ function getDefaultTerms(rfq) {
     const validTillDate = new Date(now.getTime() + (60 * 24 * 60 * 60 * 1000));
     const validTillStr = String(validTillDate.getDate()).padStart(2, '0') + '/' + String(validTillDate.getMonth() + 1).padStart(2, '0') + '/' + validTillDate.getFullYear();
 
+    let hasSapg = false;
+    let hasCarbide = false;
+    let hasSteel = false;
+    let hasTpgSpares = false;
+    let hasAmcService = false;
+    let hasAirOrMulti = false;
+
+    document.querySelectorAll('#prepareQuotationTable tbody .prepare-quote-product-type').forEach(input => {
+        const pt = (input.value || '').trim().toLowerCase();
+        if (!pt) return;
+        if (pt === 'unit std air' || pt === 'unit spc air' || pt === 'multi-gauge' || pt === 'multi gauge') {
+            hasAirOrMulti = true;
+        }
+        if (pt === 'sapg' || pt === 'sarg' || pt === 'multi-gauge' || pt === 'multi gauge') {
+            hasSapg = true;
+        } else if (pt === 'apg carbide' || pt === 'arg carbide' || pt.includes('carbide')) {
+            hasCarbide = true;
+        } else if (pt === 'apg steel' || pt === 'arg steel' || pt === 'apg' || pt === 'arg' || pt.includes('steel') || pt.includes('apg') || pt.includes('arg')) {
+            hasSteel = true;
+        } else if (['tpg', 'trg', 'tpr', 'ppg', 'prg', 'spares', 'wear check ring', 'wear check plug'].some(x => pt.includes(x))) {
+            hasTpgSpares = true;
+        } else if (['amc', 'service'].some(x => pt.includes(x))) {
+            hasAmcService = true;
+        }
+    });
+
     const dwInput = document.getElementById('deliveryWeeksInput');
-    const deliveryWeeks = dwInput ? dwInput.value : '3';
-    const deliveryStr = deliveryWeeks ? `Delivery : ${deliveryWeeks} Weeks` : 'Delivery : 3 Weeks';
+    const deliveryWeeks = dwInput ? dwInput.value.trim() : '3';
+    let deliveryStr = 'Delivery : 3 Weeks';
+    if (hasSapg) {
+        deliveryStr = `Delivery : ${deliveryWeeks || '3'} Weeks`;
+    } else if (hasCarbide) {
+        deliveryStr = 'Delivery : 4 to 5 weeks';
+    } else if (hasSteel) {
+        deliveryStr = 'Delivery : 3 to 4 weeks';
+    } else if (hasTpgSpares) {
+        deliveryStr = 'Delivery : 2 weeks';
+    } else if (hasAmcService) {
+        deliveryStr = 'Delivery : 1 to 2 weeks';
+    }
 
     const icInput = document.getElementById('installationChargeInput');
     const instVal = icInput ? icInput.value.trim() : '';
-    const instStr = (instVal && instVal !== '0') ? `Installation Charge : Rs. ${instVal}` : 'Installation Charge : Nil';
+    const instStr = (hasAirOrMulti && instVal && instVal !== '0') ? `Installation Charge : Rs. ${instVal}` : 'Installation Charge : Nil';
+    const dispatchStr = hasAmcService ? 'Dispatch Mode : NIL' : 'Dispatch Mode : By Courier';
 
     return [
         deliveryStr,
         `Payment : ${payTerms}`,
         `Goods & Service Tax(GST) : 18% Extra as Applicable`,
-        `Dispatch Mode : By Courier`,
+        dispatchStr,
         `Packing & Forwarding : 2%`,
         instStr,
         `Discount : Negotiable`,
         `Quotation Validity : This offer is Valid till ${validTillStr}`,
-        `Purchase Order : Purchase Order must be send to mesinstruments@gmail.com`,
+        `Purchase Order : Purchase Order must be send to info@mesinstruments.co.in`,
         `Cancellation: Once Order confirmed, orders cannot be cancelled or altered.`,
         `Force Majeure: The Company is not liable for delay or failure due to natural calamities, strikes, or transport issues.`,
         `Confidentiality: All technical documents and data shared are confidential and shall not be disclosed without consent.`,
-        `Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.`
+        `Jurisdiction: All disputes arising out of or in connection with this Quotation shall be settled by arbitration in Chennai, India. in accordance with the Indian Arbitration & Conciliation Act rules. The decision shall be final and binding on both parties.`,
+        `Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.`
     ];
 }
 
@@ -2108,7 +2415,13 @@ function renderDefaultTerms(rfq, currentCustomTerms) {
 
     const validTerms = (currentCustomTerms || []).map(t => String(t).trim()).filter(Boolean);
     const rfqTerms = (rfq && rfq.latest_quotation_terms) ? rfq.latest_quotation_terms : null;
-    const termsToRender = validTerms.length > 0 ? validTerms : (rfqTerms && rfqTerms.length > 0 ? rfqTerms : getDefaultTerms(rfq));
+    let termsToRender = validTerms.length > 0 ? validTerms : (rfqTerms && rfqTerms.length > 0 ? rfqTerms : getDefaultTerms(rfq));
+
+    const extraPoint14 = 'Any changes to product specifications or descriptions require a revised quotation from MES; orders will be processed strictly as per the approved quotation.';
+    termsToRender = termsToRender.map(t => String(t).replace(/mesinstruments@gmail\.com/gi, 'info@mesinstruments.co.in'));
+    if (!termsToRender.some(t => t.includes('Any changes to product specifications or descriptions require a revised quotation from MES'))) {
+        termsToRender.push(extraPoint14);
+    }
 
     termsToRender.forEach(termText => addTermRow(termText));
 }
@@ -2146,15 +2459,10 @@ function getDynamicQuotationNumber(rfq, isRevision = false) {
     }
 
     // Brand new RFQ - Calculate next sequential base quotation number dynamically across all RFQs in system
-    const now = new Date();
-    let year = now.getFullYear();
-    if (rfq.mail_date) {
-        const d = new Date(rfq.mail_date);
-        if (!isNaN(d.getTime())) year = d.getFullYear();
-    }
-    const yearSuffix = `${String(year).slice(-2)}-${String(year + 1).slice(-2)}`;
-
-    let maxSeq = (yearSuffix === '26-27') ? 472 : 0;
+    const nowDate = new Date();
+    const fyStart = (nowDate.getMonth() + 1) >= 4 ? nowDate.getFullYear() : (nowDate.getFullYear() - 1);
+    const yearSuffix = `${String(fyStart % 100).padStart(2, '0')}-${String((fyStart + 1) % 100).padStart(2, '0')}`;
+    let maxSeq = 0;
 
     if (typeof rfqData !== 'undefined' && Array.isArray(rfqData)) {
         rfqData.forEach(r => {
@@ -2183,7 +2491,7 @@ function getDynamicQuotationNumber(rfq, isRevision = false) {
     });
 
     const nextSeq = maxSeq + 1;
-    return `MES_Q${String(nextSeq).padStart(4, '0')}/${yearSuffix}`;
+    return `MES_Q${String(nextSeq).padStart(5, '0')}_${yearSuffix}`;
 }
 
 const prepareQuoteFormEl = document.getElementById('prepareQuotationForm');
@@ -2226,6 +2534,16 @@ if (prepareQuoteFormEl) {
             return;
         }
 
+        for (const r of rows) {
+            const profitEl = r.querySelector('.prepare-quote-mes-profit');
+            const profitVal = parseFloat(profitEl?.value);
+            if (!profitEl || profitEl.value.trim() === '' || isNaN(profitVal)) {
+                alert('Profit % is mandatory for all products.');
+                if (profitEl) profitEl.focus();
+                return;
+            }
+        }
+
         const productIds = [];
         const supplierPriceIds = [];
         const mesRates = [];
@@ -2259,25 +2577,55 @@ if (prepareQuoteFormEl) {
         formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]')?.value || '');
 
         const snapshotPayload = extractPrepareQuotationSnapshot(form);
-        fetch(`/rfq/${rfqId}/quotation/download/`, {
+        const savePromise = fetch(`/rfq/${rfqId}/quotation/download/`, {
             method: 'POST',
             body: formData
         })
         .then(async response => {
-            if (response.ok) {
-                const quoteId = response.headers.get('X-Quotation-Id');
-                const quoteNo = response.headers.get('X-Quotation-Number') || getDynamicQuotationNumber(rfq, hasSentEmail);
-                updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload);
+            if (!response.ok) {
+                throw new Error(`Failed to save quotation (${response.status})`);
             }
-        })
-        .catch(err => console.warn('Background quotation update failed:', err));
+            const quoteId = response.headers.get('X-Quotation-Id');
+            const quoteNo = response.headers.get('X-Quotation-Number') || getDynamicQuotationNumber(rfq, hasSentEmail);
+            updateTableAttachment(rfqId, quoteId, quoteNo, snapshotPayload);
+            clearQuotationDraft();
+            return response;
+        });
 
-        // Hide prepare quotation modal
         const modalEl = document.getElementById('prepareQuotationModal');
         const modal = bootstrap.Modal.getInstance(modalEl);
+
+        if (IS_APP_ENGINEER) {
+            const submitBtn = form.querySelector('button[type="submit"]');
+            const origHtml = submitBtn ? submitBtn.innerHTML : '';
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Saving...';
+            }
+            savePromise
+                .then(() => {
+                    if (modal) {
+                        modal.hide();
+                    }
+                    window.location.reload();
+                })
+                .catch(err => {
+                    console.error('Quotation save failed:', err);
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.innerHTML = origHtml;
+                    }
+                    alert('Unable to save quotation. Please try again.');
+                });
+            return;
+        }
+
+        // Hide prepare quotation modal
         if (modal) {
             modal.hide();
         }
+
+        savePromise.catch(err => console.warn('Background quotation update failed:', err));
 
         if (isReplyMode) {
             window.activeReplyQuotationParams = {
@@ -2350,14 +2698,12 @@ if (prepareQuoteFormEl) {
             pInput.value = productId;
             productInputs.appendChild(pInput);
 
-            const spId = supplierPriceIds[idx];
-            if (spId) {
-                const spInput = document.createElement('input');
-                spInput.type = 'hidden';
-                spInput.name = 'quotation_supplier_price_ids';
-                spInput.value = spId;
-                productInputs.appendChild(spInput);
-            }
+            const spId = supplierPriceIds[idx] || '';
+            const spInput = document.createElement('input');
+            spInput.type = 'hidden';
+            spInput.name = 'quotation_supplier_price_ids';
+            spInput.value = spId;
+            productInputs.appendChild(spInput);
 
             const mInput = document.createElement('input');
             mInput.type = 'hidden';
@@ -2499,9 +2845,13 @@ function openEditQuotationModal(mode, targetRfqId = null) {
     );
 
     const row = document.querySelector(`tr[data-rfq-id="${rfqId}"]`);
+    const rowSelected = row ? getSelectedQuotationItems(row) : null;
     let selectedItems = null;
 
-    if (currentParams && currentParams.productIds && currentParams.productIds.length > 0) {
+    if (rowSelected && rowSelected.productIds && rowSelected.productIds.length > 0) {
+        // User explicitly checked products in the table row - ALWAYS respect user's selection
+        selectedItems = rowSelected;
+    } else if (currentParams && currentParams.productIds && currentParams.productIds.length > 0) {
         selectedItems = {
             productIds: currentParams.productIds,
             supplierPriceIds: currentParams.supplierPriceIds || []
@@ -2568,37 +2918,48 @@ function openEditQuotationModal(mode, targetRfqId = null) {
     const docCustomerPhone = document.getElementById('docCustomerPhone');
     const docCustomerEmail = document.getElementById('docCustomerEmail');
 
-    const hasUserDetail = Boolean(rfq.customer_user_detail_id || (rfq.customer_contact_person && rfq.customer_contact_person !== '-'));
+    const custUserIds = (rfq.customer_user_ids || []).map(String);
+    const hasAssignedCustomerUsers = custUserIds.length > 0;
 
-    if (hasUserDetail) {
-        if (docCustomerContactPerson) {
-            docCustomerContactPerson.textContent = rfq.customer_contact_person || '-';
-            docCustomerContactPerson.classList.remove('d-none');
+    if (docCustomerContactPerson) {
+        docCustomerContactPerson.classList.add('d-none');
+    }
+    if (docUserDetailSelect) {
+        docUserDetailSelect.classList.remove('d-none');
+        docUserDetailSelect.required = true;
+
+        Array.from(docUserDetailSelect.options).forEach(opt => {
+            if (!opt.value || opt.value === '__add_new_user__') {
+                opt.hidden = false;
+                opt.disabled = false;
+            } else if (hasAssignedCustomerUsers) {
+                const isCustomerUser = custUserIds.includes(String(opt.value));
+                opt.hidden = !isCustomerUser;
+                opt.disabled = !isCustomerUser;
+            } else {
+                opt.hidden = false;
+                opt.disabled = false;
+            }
+        });
+
+        let selectedUserId = rfq.customer_user_detail_id ? String(rfq.customer_user_detail_id) : '';
+        if (hasAssignedCustomerUsers && (!selectedUserId || !custUserIds.includes(selectedUserId))) {
+            selectedUserId = custUserIds[0];
         }
-        if (docUserDetailSelect) {
-            docUserDetailSelect.classList.add('d-none');
-            docUserDetailSelect.required = false;
-            docUserDetailSelect.value = '';
-        }
+        docUserDetailSelect.value = selectedUserId;
+
         if (docUserDetailIdExisting) {
-            docUserDetailIdExisting.value = rfq.customer_user_detail_id || '';
+            docUserDetailIdExisting.value = selectedUserId;
         }
-        if (docCustomerPhone) docCustomerPhone.textContent = rfq.customer_contact_number || rfq.customer_phone || '-';
-        if (docCustomerEmail) docCustomerEmail.textContent = rfq.customer_user_mail_id || rfq.customer_email || '-';
-    } else {
-        if (docCustomerContactPerson) {
-            docCustomerContactPerson.classList.add('d-none');
+
+        const selectedOpt = docUserDetailSelect.options[docUserDetailSelect.selectedIndex];
+        if (selectedOpt && selectedOpt.value && selectedOpt.value !== '__add_new_user__') {
+            if (docCustomerPhone) docCustomerPhone.textContent = selectedOpt.dataset.number || rfq.customer_contact_number || rfq.customer_phone || '-';
+            if (docCustomerEmail) docCustomerEmail.textContent = selectedOpt.dataset.email || rfq.customer_user_mail_id || rfq.customer_email || '-';
+        } else {
+            if (docCustomerPhone) docCustomerPhone.textContent = rfq.customer_contact_number || rfq.customer_phone || '-';
+            if (docCustomerEmail) docCustomerEmail.textContent = rfq.customer_user_mail_id || rfq.customer_email || '-';
         }
-        if (docUserDetailSelect) {
-            docUserDetailSelect.classList.remove('d-none');
-            docUserDetailSelect.required = true;
-            docUserDetailSelect.value = '';
-        }
-        if (docUserDetailIdExisting) {
-            docUserDetailIdExisting.value = '';
-        }
-        if (docCustomerPhone) docCustomerPhone.textContent = rfq.customer_phone || '-';
-        if (docCustomerEmail) docCustomerEmail.textContent = rfq.customer_email || '-';
     }
 
     const docEnquiryNo = document.getElementById('docEnquiryNo');
@@ -2639,7 +3000,19 @@ function openEditQuotationModal(mode, targetRfqId = null) {
 
         let rate = parseFloat(product.rate_per_unit) || 0;
         let supplierValue = parseFloat(product.value) || 0;
-        let supplierPriceId = (selectedItems.supplierPriceIds && selectedItems.supplierPriceIds[idx]) ? String(selectedItems.supplierPriceIds[idx]) : '';
+        let supplierPriceId = '';
+
+        // Match supplier price specifically for this product
+        if (selectedItems.supplierPriceIds && selectedItems.supplierPriceIds.length > 0) {
+            const matchedSp = (product.supplier_prices || []).find(price => 
+                selectedItems.supplierPriceIds.some(spId => String(spId) === String(price.id))
+            );
+            if (matchedSp) {
+                rate = parseFloat(matchedSp.price) || rate;
+                supplierValue = parseFloat(matchedSp.value) || supplierValue;
+                supplierPriceId = String(matchedSp.id);
+            }
+        }
 
         if (row && !supplierPriceId) {
             const checkedSupplierPrice = row.querySelector(`.rfq-quotation-supplier-price[data-product-id="${product.id}"]:checked`);
@@ -2661,15 +3034,18 @@ function openEditQuotationModal(mode, targetRfqId = null) {
             let snapItem = null;
 
             if (latestSnapshot && Array.isArray(latestSnapshot)) {
-                snapItem = latestSnapshot.find(s => 
-                    (s.product_id && String(s.product_id) === String(product.id)) ||
-                    (s.product_name && product.product_name && s.product_name.trim().toLowerCase() === product.product_name.trim().toLowerCase())
-                );
+                snapItem = latestSnapshot.find(s => s.product_id && String(s.product_id) === String(product.id))
+                    || latestSnapshot.find(s => !s.product_id && s.product_name && product.product_name && s.product_name.trim().toLowerCase() === product.product_name.trim().toLowerCase());
             }
 
-            if (mesRatesArr && mesRatesArr[idx] !== undefined && mesRatesArr[idx] !== '' && mesRatesArr[idx] !== null) {
-                customRateVal = mesRatesArr[idx];
-            } else if (snapItem && snapItem.rate_per_unit !== undefined && snapItem.rate_per_unit !== null && snapItem.rate_per_unit !== '') {
+            // Map custom rate specifically by product ID, never by arbitrary array index
+            if (currentParams && currentParams.productIds && currentParams.mesRates) {
+                const pIdx = currentParams.productIds.findIndex(id => String(id) === String(product.id));
+                if (pIdx !== -1 && currentParams.mesRates[pIdx] !== undefined && currentParams.mesRates[pIdx] !== '' && currentParams.mesRates[pIdx] !== null) {
+                    customRateVal = currentParams.mesRates[pIdx];
+                }
+            }
+            if (customRateVal === null && snapItem && snapItem.rate_per_unit !== undefined && snapItem.rate_per_unit !== null && snapItem.rate_per_unit !== '') {
                 customRateVal = snapItem.rate_per_unit;
             }
 
@@ -2831,6 +3207,16 @@ document.addEventListener('DOMContentLoaded', function () {
         rowCountId: '#rfqRowCount',
         rowSelector: 'tr[data-rfq-id]'
     });
+
+    // Deep link support: /rfq/?rfq_no=RFQ-2026-0001 filters the list to that RFQ.
+    const rfqNoParam = new URLSearchParams(window.location.search).get('rfq_no');
+    if (rfqNoParam) {
+        const rfqSearchInput = document.getElementById('rfqSearch');
+        if (rfqSearchInput) {
+            rfqSearchInput.value = rfqNoParam;
+            rfqSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
 });
 
 function getRfqProductTypeOptions(selectedValue = '') {
@@ -3175,7 +3561,7 @@ function buildRfqProductRow(product = getBlankRfqProduct()) {
         <td>
             <input type="hidden" name="product_id[]" value="${product.id || ''}">
             <input type="hidden" name="product_specifications[]" class="rfq-product-spec-input" value="${escapeHtml(typeof product.product_specifications === 'object' ? JSON.stringify(product.product_specifications) : (product.product_specifications || ''))}">
-            <input type="text" name="product_name[]" class="form-control" value="${escapeHtml(product.product_name || '')}" required>
+            <textarea name="product_name[]" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Enter product name..." style="min-height: 31px; resize: vertical; overflow-y: hidden;" required>${escapeHtml(product.product_name || '')}</textarea>
             <div class="d-flex align-items-center justify-content-between mt-1">
                 <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none rfq-edit-spec-btn" style="font-size: 0.78rem;">
                     <i class="bi bi-sliders me-1"></i>Params / Specs <span class="text-danger fw-bold">*</span>
@@ -3214,7 +3600,7 @@ function buildRfqProductRow(product = getBlankRfqProduct()) {
             </div>
         </td>
         <td><input type="number" step="0.01" name="value[]" class="form-control rfq-value" value="${product.value || ''}" readonly disabled><div class="rfq-supplier-value-list small mt-1 d-none"></div></td>
-        <td><input type="text" name="product_remarks[]" class="form-control" value="${escapeHtml(product.remarks || '')}"></td>
+        <td><textarea name="product_remarks[]" class="form-control form-control-sm js-auto-expand" rows="1" placeholder="Remarks..." style="min-height: 31px; resize: vertical; overflow-y: hidden;">${escapeHtml(product.remarks || '')}</textarea></td>
         <td>
             <button type="button" class="btn btn-outline-danger btn-sm rfq-remove-product">
                 <i class="bi bi-trash"></i>
@@ -3241,6 +3627,169 @@ function setRfqProductRows(products) {
     refreshSupplierEmailBody();
 }
 
+
+let isSwitchingRfqModal = false;
+
+/* Unsaved RFQ drafts live in localStorage (not sessionStorage) so they survive a
+   reload, an accidental tab close, a browser restart or a power cut. */
+const RFQ_DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const RFQ_DRAFT_STORAGE = (function () {
+    try {
+        const probe = '__dpr_draft_probe__';
+        window.localStorage.setItem(probe, '1');
+        window.localStorage.removeItem(probe);
+        return window.localStorage;
+    } catch (e) {
+        try { return window.sessionStorage; } catch (e2) { return null; }
+    }
+})();
+
+/* Drafts are per user: several people sign in on the same machine, so an
+   unfinished form must only ever be restored for the user who typed it. */
+const RFQ_DRAFT_UID = '{{ request.user.id|default:"anon"|escapejs }}';
+const RFQ_MODAL_STATE_KEY = 'dpr_rfq_modal_state_u' + RFQ_DRAFT_UID;
+const RFQ_DRAFT_KEY = 'dpr_rfq_draft_u' + RFQ_DRAFT_UID;
+
+/* Move drafts saved by the old (shared, non per-user) keys to this user's keys. */
+(function migrateLegacyRfqDraft() {
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        if (!RFQ_DRAFT_STORAGE.getItem(RFQ_DRAFT_KEY)) {
+            const legacyDraft = RFQ_DRAFT_STORAGE.getItem('dpr_rfq_draft');
+            if (legacyDraft) RFQ_DRAFT_STORAGE.setItem(RFQ_DRAFT_KEY, legacyDraft);
+        }
+        if (!RFQ_DRAFT_STORAGE.getItem(RFQ_MODAL_STATE_KEY)) {
+            const legacyState = RFQ_DRAFT_STORAGE.getItem('dpr_rfq_modal_state');
+            if (legacyState) RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, legacyState);
+        }
+        RFQ_DRAFT_STORAGE.removeItem('dpr_rfq_draft');
+        RFQ_DRAFT_STORAGE.removeItem('dpr_rfq_modal_state');
+    } catch (e) {}
+})();
+
+function markRfqModalOpen(mode = 'add', id = '') {
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, JSON.stringify({ mode: mode, id: id }));
+    } catch (e) {}
+}
+
+function clearRfqModalState() {
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.removeItem(RFQ_MODAL_STATE_KEY);
+        RFQ_DRAFT_STORAGE.removeItem(RFQ_DRAFT_KEY);
+    } catch (e) {}
+}
+
+function getRfqProductsFromForm() {
+    const products = [];
+    document.querySelectorAll('#rfqProductTable tbody tr').forEach(row => {
+        const nameInput = row.querySelector('[name="product_name[]"]');
+        if (!nameInput) return;
+        const typeSelect = row.querySelector('select[name="product_type[]"]');
+        const priceKnownSelect = row.querySelector('select[name="price_known[]"]');
+        const qtyInput = row.querySelector('input[name="quantity[]"]');
+        const unitSelect = row.querySelector('select[name="unit[]"]');
+        const rateInput = row.querySelector('input[name="rate_per_unit[]"]');
+        const remarksInput = row.querySelector('[name="product_remarks[]"]');
+        const specInput = row.querySelector('.rfq-product-spec-input');
+
+        let specs = {};
+        if (specInput && specInput.value) {
+            try {
+                specs = typeof specInput.value === 'string' && specInput.value.startsWith('{')
+                    ? JSON.parse(specInput.value)
+                    : specInput.value;
+            } catch (e) {
+                specs = specInput.value;
+            }
+        }
+
+        products.push({
+            product_name: nameInput.value || '',
+            product_type: typeSelect ? typeSelect.value : '',
+            price_known: priceKnownSelect ? priceKnownSelect.value : 'yes',
+            quantity: qtyInput ? qtyInput.value : '',
+            unit: unitSelect ? unitSelect.value : "No's",
+            rate_per_unit: rateInput ? rateInput.value : '',
+            remarks: remarksInput ? remarksInput.value : '',
+            product_specifications: specs
+        });
+    });
+    return products;
+}
+
+function saveRfqDraft() {
+    const modalEl = document.getElementById('addRfqModal');
+    if (!modalEl || !modalEl.classList.contains('show')) return;
+    const action = document.getElementById('rfqFormAction')?.value || 'add';
+    if (action !== 'add') return;
+
+    const draft = {
+        saved_at: Date.now(),
+        mail_date: document.getElementById('rfqMailDate')?.value || '',
+        region: document.getElementById('rfqRegion')?.value || '',
+        customer_id: document.getElementById('rfqCustomer')?.value || '',
+        enquiry_details: document.getElementById('rfqEnquiryDetails')?.value || '',
+        remarks: document.getElementById('rfqRemarks')?.value || '',
+        customer_users: document.getElementById('rfqCustomerUsers')?.value || '',
+        customer_user_ids: document.getElementById('rfqCustomerUserIds')?.value || '',
+        products: getRfqProductsFromForm()
+    };
+    if (!RFQ_DRAFT_STORAGE) return;
+    try {
+        RFQ_DRAFT_STORAGE.setItem(RFQ_DRAFT_KEY, JSON.stringify(draft));
+        RFQ_DRAFT_STORAGE.setItem(RFQ_MODAL_STATE_KEY, JSON.stringify({ mode: 'add' }));
+    } catch (e) {}
+}
+
+function restoreRfqDraft(draft) {
+    if (!draft) return;
+    if (draft.mail_date) {
+        const mailDateInput = document.getElementById('rfqMailDate');
+        if (mailDateInput) mailDateInput.value = draft.mail_date;
+    }
+    if (draft.region) {
+        const regionSelect = document.getElementById('rfqRegion');
+        if (regionSelect) {
+            regionSelect.value = draft.region;
+            regionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            filterRfqCustomersByRegion();
+        }
+    }
+    if (draft.customer_id) {
+        const customerSelect = document.getElementById('rfqCustomer');
+        if (customerSelect) {
+            customerSelect.value = draft.customer_id;
+            customerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            syncRfqCustomerAddress();
+            if (draft.customer_users) {
+                const desired = draft.customer_users.split(',').map(s => s.trim().toLowerCase());
+                const cbs = document.querySelectorAll('#rfqUserMultiOptions .rfq-user-cb');
+                if (cbs.length > 0) {
+                    cbs.forEach(cb => {
+                        const val = cb.value.toLowerCase();
+                        cb.checked = desired.some(d => val.includes(d) || d.includes(val));
+                    });
+                    updateRfqSelectedUsersLabel();
+                }
+            }
+        }
+    }
+    if (draft.enquiry_details) {
+        const enquiryInput = document.getElementById('rfqEnquiryDetails');
+        if (enquiryInput) enquiryInput.value = draft.enquiry_details;
+    }
+    if (draft.remarks) {
+        const remarksInput = document.getElementById('rfqRemarks');
+        if (remarksInput) remarksInput.value = draft.remarks;
+    }
+    if (draft.products && draft.products.length > 0) {
+        setRfqProductRows(draft.products);
+    }
+}
+
 function resetRfqForm() {
     const form = document.getElementById('addRfqForm');
     form.reset();
@@ -3260,14 +3809,186 @@ function resetRfqForm() {
     const currentAttachmentContainer = document.getElementById('rfqCurrentAttachment');
     if (currentAttachmentContainer) {
         currentAttachmentContainer.classList.add('d-none');
+        const list = document.getElementById('rfqCurrentAttachmentList');
+        if (list) list.innerHTML = '';
     }
     const draftSupplierSelect = document.getElementById('draftModalSupplierSelect');
     if (draftSupplierSelect) {
         Array.from(draftSupplierSelect.options).forEach(opt => opt.selected = false);
     }
     filterRfqCustomersByRegion();
+    syncRfqCustomerAddress();
     setRfqProductRows([getBlankRfqProduct()]);
     refreshSupplierEmailBody(true);
+}
+
+const allMasterUsers = [
+    {% for u in user_details_list %}
+    {
+        id: "{{ u.id }}",
+        name: "{{ u.user_name|escapejs }}",
+        designation: "{{ u.user_designation|default:''|escapejs }}",
+        display: "{{ u.user_name|escapejs }}{% if u.user_designation %} ({{ u.user_designation|escapejs }}){% endif %}"
+    }{% if not forloop.last %},{% endif %}
+    {% endfor %}
+];
+
+function syncRfqCustomerAddress() {
+    const customerDropdown = document.getElementById('rfqCustomer');
+    const addressInput = document.getElementById('rfqCustomerAddress');
+    const addressBox = document.getElementById('rfqCustomerAddressBox');
+    const addressDisplay = document.getElementById('rfqCustomerAddressDisplay');
+    const optionsContainer = document.getElementById('rfqUserMultiOptions');
+    const labelSpan = document.getElementById('rfqUserMultiLabel');
+    const hiddenInput = document.getElementById('rfqCustomerUsers');
+    const hiddenIdsInput = document.getElementById('rfqCustomerUserIds');
+    const notFoundNotice = document.getElementById('rfqUserNotFoundNotice');
+
+    if (!customerDropdown) return;
+    const selectedOption = customerDropdown.options[customerDropdown.selectedIndex];
+
+    if (!selectedOption || !selectedOption.value || selectedOption.value === '__add_new_user__') {
+        if (addressInput) addressInput.value = '';
+        if (addressBox) addressBox.classList.add('d-none');
+        if (addressDisplay) addressDisplay.textContent = '';
+        if (hiddenInput) hiddenInput.value = '';
+        if (hiddenIdsInput) hiddenIdsInput.value = '';
+        if (notFoundNotice) notFoundNotice.classList.add('d-none');
+        if (labelSpan) {
+            labelSpan.textContent = 'Select user(s)...';
+            labelSpan.classList.add('text-muted');
+            labelSpan.title = '';
+        }
+        if (optionsContainer) {
+            optionsContainer.innerHTML = '<div class="text-muted small px-2 py-1">Please select a customer first</div>';
+        }
+        return;
+    }
+
+    const addr = (selectedOption.dataset.address || '').trim();
+    if (addressInput) addressInput.value = addr;
+    const toggleHint = document.getElementById('rfqCustomerAddressToggleHint');
+    if (addressBox && addressDisplay) {
+        if (addr) {
+            addressDisplay.textContent = addr;
+            addressDisplay.style.whiteSpace = 'nowrap';
+            addressDisplay.style.wordBreak = 'normal';
+            addressBox.classList.remove('d-none');
+            if (addr.length > 40) {
+                if (toggleHint) {
+                    toggleHint.classList.remove('d-none');
+                    const hintText = toggleHint.querySelector('.hint-text');
+                    if (hintText) hintText.textContent = 'More';
+                    const hintIcon = toggleHint.querySelector('i');
+                    if (hintIcon) hintIcon.className = 'bi bi-chevron-down';
+                }
+            } else if (toggleHint) {
+                toggleHint.classList.add('d-none');
+            }
+        } else {
+            addressDisplay.textContent = '';
+            addressBox.classList.add('d-none');
+            if (toggleHint) toggleHint.classList.add('d-none');
+        }
+    }
+
+    let users = [];
+    try {
+        users = JSON.parse(selectedOption.dataset.usersJson || '[]');
+    } catch (e) {
+        users = [];
+    }
+
+    const isFallbackAll = users.length === 0;
+    const usersToRender = isFallbackAll ? allMasterUsers : users;
+
+    if (notFoundNotice) {
+        notFoundNotice.classList.toggle('d-none', !isFallbackAll);
+    }
+
+    if (usersToRender.length === 0) {
+        if (hiddenInput) hiddenInput.value = '';
+        if (hiddenIdsInput) hiddenIdsInput.value = '';
+        if (labelSpan) {
+            labelSpan.textContent = 'No user assigned';
+            labelSpan.classList.add('text-muted');
+            labelSpan.title = '';
+        }
+        if (optionsContainer) {
+            optionsContainer.innerHTML = '<div class="text-muted small px-2 py-1">User not found</div>';
+        }
+        return;
+    }
+
+    let html = '';
+    if (usersToRender.length > 1) {
+        html += `
+            <div class="d-flex align-items-center justify-content-between border-bottom pb-1 mb-1 px-1">
+                <span class="small fw-semibold text-secondary">${isFallbackAll ? 'All Users' : 'Customer Users'} (${usersToRender.length})</span>
+                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="rfqUserSelectAllBtn" style="font-size: 0.72rem;">Select All</button>
+            </div>
+        `;
+    }
+
+    usersToRender.forEach((u, idx) => {
+        const uDisplay = u.display || u.name;
+        const checkedAttr = isFallbackAll ? '' : 'checked';
+        html += `
+            <label class="dropdown-item d-flex align-items-center gap-2 p-1 px-2 rounded mb-0 rfq-user-option" style="cursor: pointer; font-size: 0.82rem;">
+                <input type="checkbox" class="form-check-input mt-0 rfq-user-cb" value="${escapeHtml(uDisplay)}" data-id="${escapeHtml(String(u.id || ''))}" ${checkedAttr}>
+                <span class="text-truncate">
+                    <strong>${escapeHtml(u.name)}</strong>
+                    ${u.designation ? `<span class="text-muted small ms-1">(${escapeHtml(u.designation)})</span>` : ''}
+                </span>
+            </label>
+        `;
+    });
+
+    optionsContainer.innerHTML = html;
+
+    optionsContainer.querySelectorAll('.rfq-user-cb').forEach(cb => {
+        cb.addEventListener('change', updateRfqSelectedUsersLabel);
+    });
+
+    const selectAllBtn = document.getElementById('rfqUserSelectAllBtn');
+    if (selectAllBtn) {
+        selectAllBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const cbs = optionsContainer.querySelectorAll('.rfq-user-cb');
+            const allChecked = Array.from(cbs).every(c => c.checked);
+            cbs.forEach(c => c.checked = !allChecked);
+            selectAllBtn.textContent = allChecked ? 'Select All' : 'Deselect All';
+            updateRfqSelectedUsersLabel();
+        });
+    }
+
+    updateRfqSelectedUsersLabel();
+}
+
+function updateRfqSelectedUsersLabel() {
+    const optionsContainer = document.getElementById('rfqUserMultiOptions');
+    const labelSpan = document.getElementById('rfqUserMultiLabel');
+    const hiddenInput = document.getElementById('rfqCustomerUsers');
+    const hiddenIdsInput = document.getElementById('rfqCustomerUserIds');
+    if (!optionsContainer || !labelSpan) return;
+
+    const checkedBoxes = Array.from(optionsContainer.querySelectorAll('.rfq-user-cb:checked'));
+    if (checkedBoxes.length === 0) {
+        labelSpan.textContent = 'Select user(s)...';
+        labelSpan.classList.add('text-muted');
+        labelSpan.title = '';
+        if (hiddenInput) hiddenInput.value = '';
+        if (hiddenIdsInput) hiddenIdsInput.value = '';
+    } else {
+        const names = checkedBoxes.map(cb => cb.value);
+        const ids = checkedBoxes.map(cb => cb.dataset.id).filter(Boolean);
+        const fullText = names.join(', ');
+        labelSpan.textContent = fullText;
+        labelSpan.classList.remove('text-muted');
+        labelSpan.title = fullText;
+        if (hiddenInput) hiddenInput.value = fullText;
+        if (hiddenIdsInput) hiddenIdsInput.value = ids.join(',');
+    }
 }
 
 function filterRfqCustomersByRegion() {
@@ -3290,6 +4011,7 @@ function filterRfqCustomersByRegion() {
         && selectedOption.dataset.region !== region
     ) {
         customerDropdown.value = '';
+        syncRfqCustomerAddress();
     }
 }
 
@@ -3303,6 +4025,19 @@ function populateRfqForm(rfq) {
     document.getElementById('rfqRegion').value = rfq.customer_region || '';
     filterRfqCustomersByRegion();
     document.getElementById('rfqCustomer').value = rfq.customer_id || '';
+    syncRfqCustomerAddress();
+    const userText = rfq.customer_users || rfq.customer_contact_person;
+    if (userText) {
+        const desiredUsers = userText.split(',').map(s => s.trim().toLowerCase());
+        const cbs = document.querySelectorAll('#rfqUserMultiOptions .rfq-user-cb');
+        if (cbs.length > 0) {
+            cbs.forEach(cb => {
+                const val = cb.value.toLowerCase();
+                cb.checked = desiredUsers.some(d => val.includes(d) || d.includes(val));
+            });
+            updateRfqSelectedUsersLabel();
+        }
+    }
     document.getElementById('rfqEnquiryDetails').value = rfq.enquiry_details || '';
     document.getElementById('rfqRemarks').value = rfq.remarks || '';
     document.getElementById('supplierEmailSubject').value = defaultSupplierEmailSubject.replace('{rfq_no}', rfq.rfq_no || '');
@@ -3320,18 +4055,105 @@ function populateRfqForm(rfq) {
     }
     setRfqProductRows(rfq.products || []);
     const currentAttachmentContainer = document.getElementById('rfqCurrentAttachment');
-    const attachmentLink = document.getElementById('rfqAttachmentLink');
-    if (rfq.attachment_url && currentAttachmentContainer && attachmentLink) {
-        attachmentLink.href = rfq.attachment_url;
-        attachmentLink.textContent = rfq.attachment_name || 'View Attachment';
-        currentAttachmentContainer.classList.remove('d-none');
-    } else if (currentAttachmentContainer) {
-        currentAttachmentContainer.classList.add('d-none');
+    const currentAttachmentList = document.getElementById('rfqCurrentAttachmentList');
+    const editAtts = (rfq.attachments && rfq.attachments.length > 0)
+        ? rfq.attachments
+        : (rfq.attachment_url ? [{ url: rfq.attachment_url, name: rfq.attachment_name || 'View Attachment' }] : []);
+
+    if (currentAttachmentContainer) {
+        if (editAtts.length > 0 && currentAttachmentList) {
+            currentAttachmentList.innerHTML = editAtts.map(a => `
+                <span class="d-inline-flex align-items-center gap-1 p-1 px-2 border rounded bg-white small">
+                    <a href="${a.url}" target="_blank" class="fw-bold text-decoration-underline text-primary">
+                        <i class="bi bi-paperclip"></i> ${escapeHtml(a.name || 'View Attachment')}
+                    </a>
+                </span>
+            `).join('');
+            currentAttachmentContainer.classList.remove('d-none');
+        } else if (rfq.attachment_url) {
+            const attachmentLink = document.getElementById('rfqAttachmentLink');
+            if (attachmentLink) {
+                attachmentLink.href = rfq.attachment_url;
+                attachmentLink.textContent = rfq.attachment_name || 'View Attachment';
+                attachmentLink.classList.remove('d-none');
+            }
+            currentAttachmentContainer.classList.remove('d-none');
+        } else {
+            if (currentAttachmentList) currentAttachmentList.innerHTML = '';
+            currentAttachmentContainer.classList.add('d-none');
+        }
     }
 }
 
-document.getElementById('openAddRfqModal')?.addEventListener('click', resetRfqForm);
+document.getElementById('openAddRfqModal')?.addEventListener('click', function() {
+    resetRfqForm();
+    markRfqModalOpen('add');
+    saveRfqDraft();
+});
 document.getElementById('rfqRegion')?.addEventListener('change', filterRfqCustomersByRegion);
+document.getElementById('rfqCustomer')?.addEventListener('change', function() {
+    if (this.value === '__add_new_user__') {
+        window.open('{% url "user_details" %}', '_blank');
+        this.value = '';
+        syncRfqCustomerAddress();
+        return;
+    }
+    syncRfqCustomerAddress();
+});
+
+document.getElementById('rfqCustomerAddressBox')?.addEventListener('click', function() {
+    const display = document.getElementById('rfqCustomerAddressDisplay');
+    const hint = document.getElementById('rfqCustomerAddressToggleHint');
+    if (!display || !display.textContent.trim()) return;
+    const isCollapsed = display.style.whiteSpace !== 'normal';
+    if (isCollapsed) {
+        display.style.whiteSpace = 'normal';
+        display.style.wordBreak = 'break-word';
+        if (hint) {
+            const hintText = hint.querySelector('.hint-text');
+            if (hintText) hintText.textContent = 'Less';
+            const hintIcon = hint.querySelector('i');
+            if (hintIcon) hintIcon.className = 'bi bi-chevron-up';
+        }
+    } else {
+        display.style.whiteSpace = 'nowrap';
+        display.style.wordBreak = 'normal';
+        if (hint) {
+            const hintText = hint.querySelector('.hint-text');
+            if (hintText) hintText.textContent = 'More';
+            const hintIcon = hint.querySelector('i');
+            if (hintIcon) hintIcon.className = 'bi bi-chevron-down';
+        }
+    }
+});
+
+// Dropdown toggle for RFQ User Details multi-select
+const rfqUserTrigger = document.getElementById('rfqUserMultiTrigger');
+const rfqUserDropdown = document.getElementById('rfqUserMultiDropdown');
+if (rfqUserTrigger && rfqUserDropdown) {
+    rfqUserTrigger.addEventListener('click', function(e) {
+        e.stopPropagation();
+        const isHidden = rfqUserDropdown.classList.contains('d-none');
+        if (isHidden) {
+            rfqUserDropdown.classList.remove('d-none');
+            rfqUserTrigger.classList.add('active');
+        } else {
+            rfqUserDropdown.classList.add('d-none');
+            rfqUserTrigger.classList.remove('active');
+        }
+    });
+
+    rfqUserDropdown.addEventListener('click', function(e) {
+        e.stopPropagation();
+    });
+
+    document.addEventListener('click', function(e) {
+        if (!rfqUserDropdown.contains(e.target) && !rfqUserTrigger.contains(e.target)) {
+            rfqUserDropdown.classList.add('d-none');
+            rfqUserTrigger.classList.remove('active');
+        }
+    });
+}
 
 document.addEventListener('click', function (e) {
     const editButton = e.target.closest('.rfq-edit-btn');
@@ -3340,6 +4162,7 @@ document.addEventListener('click', function (e) {
     const rfq = rfqData.find(item => item.id === rfqId);
     if (!rfq) return;
     populateRfqForm(rfq);
+    markRfqModalOpen('edit', rfq.id);
     bootstrap.Modal.getOrCreateInstance(document.getElementById('addRfqModal')).show();
 });
 
@@ -3540,7 +4363,7 @@ function validateRfqFormPrices() {
     const rows = document.querySelectorAll('#rfqProductTable tbody tr');
     for (let index = 0; index < rows.length; index++) {
         const row = rows[index];
-        const nameInput = row.querySelector('input[name="product_name[]"]');
+        const nameInput = row.querySelector('[name="product_name[]"]');
         const productName = nameInput ? nameInput.value.trim() : `Product ${index + 1}`;
         const priceKnownSelect = row.querySelector('.rfq-price-known');
         const isPriceKnown = priceKnownSelect && priceKnownSelect.value !== 'no';
@@ -3629,6 +4452,7 @@ if (submitBtn) {
 const draftEmailBtn = document.getElementById('rfqDraftEmailBtn');
 if (draftEmailBtn) {
     draftEmailBtn.addEventListener('click', function () {
+        isSwitchingRfqModal = true;
         syncSupplierEmailToAddress();
         refreshSupplierEmailBody();
 
@@ -3752,6 +4576,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
             filterRfqCustomersByRegion();
             customerSelect.value = customerId;
+            syncRfqCustomerAddress();
         }
         if (mailDateInput && mailDate) {
             mailDateInput.value = mailDate;
@@ -3774,11 +4599,11 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
             const firstRow = document.querySelector('#rfqProductTable tbody tr:first-child');
             if (firstRow) {
-                const nameInput = firstRow.querySelector('input[name="product_name[]"]');
+                const nameInput = firstRow.querySelector('[name="product_name[]"]');
                 const typeSelect = firstRow.querySelector('select[name="product_type[]"]');
                 const qtyInput = firstRow.querySelector('input[name="quantity[]"]');
                 const unitSelect = firstRow.querySelector('select[name="unit[]"]');
-                const remarksInput = firstRow.querySelector('input[name="product_remarks[]"]');
+                const remarksInput = firstRow.querySelector('[name="product_remarks[]"]');
                 const specInput = firstRow.querySelector('.rfq-product-spec-input');
                 const productSpecs = urlParams.get('product_specifications') || '';
 
@@ -3805,10 +4630,106 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const modalEl = document.getElementById('addRfqModal');
         if (modalEl) {
+            markRfqModalOpen('add');
             bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    } else if (urlParams.get('restore_draft') === '1') {
+        resetRfqForm();
+        const concurrencyRestoreStr = `{{ rfq_concurrency_restore_json|default:''|escapejs }}`;
+        if (concurrencyRestoreStr) {
+            try {
+                const draft = JSON.parse(concurrencyRestoreStr);
+                restoreRfqDraft(draft);
+                if (draft.from_email_id) {
+                    const form = document.getElementById('addRfqForm');
+                    if (form && !form.querySelector('input[name="from_email_id"]')) {
+                        form.insertAdjacentHTML('beforeend', `<input type="hidden" name="from_email_id" value="${escapeHtml(String(draft.from_email_id))}">`);
+                    }
+                }
+            } catch(e) { console.error('Error restoring concurrency draft:', e); }
+        }
+        const modalEl = document.getElementById('addRfqModal');
+        if (modalEl) {
+            markRfqModalOpen('add');
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+    } else {
+        const savedModalStateStr = RFQ_DRAFT_STORAGE ? RFQ_DRAFT_STORAGE.getItem(RFQ_MODAL_STATE_KEY) : null;
+        if (savedModalStateStr) {
+            try {
+                const savedState = JSON.parse(savedModalStateStr);
+                if (savedState && savedState.mode === 'edit' && savedState.id) {
+                    const rfq = rfqData.find(item => item.id === Number(savedState.id));
+                    if (rfq) {
+                        populateRfqForm(rfq);
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('addRfqModal')).show();
+                    } else {
+                        clearRfqModalState();
+                    }
+                } else if (savedState && savedState.mode === 'add') {
+                    const draftStr = RFQ_DRAFT_STORAGE ? RFQ_DRAFT_STORAGE.getItem(RFQ_DRAFT_KEY) : null;
+                    let draft = null;
+                    try {
+                        draft = draftStr ? JSON.parse(draftStr) : null;
+                    } catch(e) {
+                        draft = null;
+                    }
+                    if (!draft || !draft.saved_at || (Date.now() - draft.saved_at) > RFQ_DRAFT_MAX_AGE) {
+                        // Nothing (or nothing fresh) left to restore - do not pop an empty form.
+                        clearRfqModalState();
+                    } else {
+                        resetRfqForm();
+                        restoreRfqDraft(draft);
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('addRfqModal')).show();
+                    }
+                }
+            } catch(e) {
+                clearRfqModalState();
+            }
         }
     }
 });
+
+const rfqMainModalEl = document.getElementById('addRfqModal');
+if (rfqMainModalEl) {
+    rfqMainModalEl.addEventListener('shown.bs.modal', function () {
+        const action = document.getElementById('rfqFormAction')?.value || 'add';
+        const rfqId = document.getElementById('rfqFormId')?.value || '';
+        if (action === 'edit' && rfqId) {
+            markRfqModalOpen('edit', rfqId);
+        } else {
+            markRfqModalOpen('add');
+            saveRfqDraft();
+        }
+    });
+
+    rfqMainModalEl.addEventListener('hidden.bs.modal', function () {
+        if (isSwitchingRfqModal) {
+            isSwitchingRfqModal = false;
+            return;
+        }
+        clearRfqModalState();
+    });
+}
+
+document.getElementById('addRfqForm')?.addEventListener('submit', function() {
+    clearRfqModalState();
+});
+
+document.getElementById('addRfqForm')?.addEventListener('input', function() {
+    const action = document.getElementById('rfqFormAction')?.value || 'add';
+    if (action === 'add') {
+        saveRfqDraft();
+    }
+});
+
+document.getElementById('addRfqForm')?.addEventListener('change', function() {
+    const action = document.getElementById('rfqFormAction')?.value || 'add';
+    if (action === 'add') {
+        saveRfqDraft();
+    }
+});
+
 
 function getActiveRow() {
     const allCheckedInputs = document.querySelectorAll('.rfq-quotation-product:checked, .rfq-quotation-supplier-price:checked');
@@ -4338,6 +5259,9 @@ document.getElementById('emailReplyForm')?.addEventListener('submit', function(e
     submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Sending...';
 
     const formData = new FormData(this);
+    if (window.activeReplySelectedQuotation && window.activeReplySelectedQuotation.id) {
+        formData.set('selected_quotation_id', window.activeReplySelectedQuotation.id);
+    }
     if (window.activeReplyQuotationParams) {
         const qP = window.activeReplyQuotationParams;
         (qP.productIds || []).forEach(id => formData.append('quotation_product_ids', id));
@@ -4367,6 +5291,9 @@ document.getElementById('emailReplyForm')?.addEventListener('submit', function(e
             closeReplyComposer();
             document.getElementById('emailReplyForm').reset();
             loadEmailThread(rfqId);
+            setTimeout(() => {
+                location.reload();
+            }, 1000);
         } else {
             alertDiv.innerHTML = `<div class="alert alert-danger alert-dismissible py-2 mb-0 rounded-0" style="font-size:0.82rem;">${escapeHtml(data.message || 'Failed to send.')}<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>`;
         }
@@ -4568,7 +5495,7 @@ function renderDynamicParamsFields(ptData, row) {
             </div>
             <div class="col-md-6 param-field-group" data-key="Remarks" data-label="Specification Remarks" data-required="true">
                 <label class="form-label small fw-semibold">Specification Remarks <span class="text-danger">*</span></label>
-                <textarea class="form-control form-control-sm dynamic-param-control" rows="2" data-key="Remarks" data-label="Specification Remarks" placeholder="Additional specifications or remarks">${escapeHtml(existingSpecs['Remarks'] || existingSpecs['Specification'] || '')}</textarea>
+                <textarea class="form-control form-control-sm dynamic-param-control js-auto-expand" rows="1" style="min-height: 38px; resize: vertical; overflow-y: hidden;" data-key="Remarks" data-label="Specification Remarks" placeholder="Additional specifications or remarks">${escapeHtml(existingSpecs['Remarks'] || existingSpecs['Specification'] || '')}</textarea>
             </div>
         `;
         return;
@@ -4620,8 +5547,9 @@ function renderDynamicParamsFields(ptData, row) {
             `;
         } else if (f.type === 'textarea') {
             controlHtml = `
-                <textarea class="form-control form-control-sm dynamic-param-control"
-                          rows="2"
+                <textarea class="form-control form-control-sm dynamic-param-control js-auto-expand"
+                          rows="1"
+                          style="min-height: 38px; resize: vertical; overflow-y: hidden;"
                           data-key="${escapeHtml(f.key)}"
                           data-label="${escapeHtml(f.label)}"
                           placeholder="${escapeHtml(f.placeholder || '')}">${escapeHtml(val)}</textarea>
@@ -4934,7 +5862,413 @@ document.addEventListener('DOMContentLoaded', function() {
 // ============================================================
 // End Email Chain Modal
 // ============================================================
+
+// ============================================================
+// Intermediate save for the quotation document being prepared.
+// Unsaved quotation edits (rates, profit, qty, delivery time, terms) are kept
+// in the browser so a refresh, an accidental tab close or a power cut does not
+// lose them. The modal is reopened with those edits when the page is loaded again.
+// ============================================================
+const QUOTATION_DRAFT_KEY = 'dpr_quotation_draft_v1_u' + '{{ request.user.id|default:"anon"|escapejs }}';
+const QUOTATION_DRAFT_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+/* Keep quotation drafts per user as well, and adopt the old shared draft once. */
+(function migrateLegacyQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try {
+        if (!store.getItem(QUOTATION_DRAFT_KEY)) {
+            const legacyDraft = store.getItem('dpr_quotation_draft_v1');
+            if (legacyDraft) store.setItem(QUOTATION_DRAFT_KEY, legacyDraft);
+        }
+        store.removeItem('dpr_quotation_draft_v1');
+    } catch (e) {}
+})();
+
+function quotationDraftStorage() {
+    try {
+        const probe = '__dpr_q_draft_probe__';
+        window.localStorage.setItem(probe, '1');
+        window.localStorage.removeItem(probe);
+        return window.localStorage;
+    } catch (e) {
+        return null;
+    }
+}
+
+function clearQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try { store.removeItem(QUOTATION_DRAFT_KEY); } catch (e) {}
+}
+
+function collectQuotationDraft() {
+    const form = document.getElementById('prepareQuotationForm');
+    if (!form || !form.dataset.rfqId) return null;
+
+    const rows = [];
+    form.querySelectorAll('#prepareQuotationTable tbody tr').forEach(tr => {
+        const productId = tr.querySelector('input[name="product_ids"]')?.value || '';
+        if (!productId) return;
+        rows.push({
+            product_id: productId,
+            supplier_price_id: tr.querySelector('input[name="supplier_price_ids"]')?.value || '',
+            mes_rate: tr.querySelector('.prepare-quote-mes-rate')?.value ?? '',
+            profit: tr.querySelector('.prepare-quote-mes-profit')?.value ?? '',
+            quantity: tr.querySelector('.prepare-quote-qty')?.value ?? '',
+            unit: tr.querySelector('.prepare-quote-unit')?.value ?? ''
+        });
+    });
+    if (rows.length === 0) return null;
+
+    return {
+        saved_at: Date.now(),
+        rfq_id: form.dataset.rfqId,
+        mode: form.dataset.mode || 'new',
+        has_sent_email: form.dataset.hasSentEmail === 'true',
+        delivery_weeks: document.getElementById('deliveryWeeksInput')?.value ?? '',
+        installation_charge: document.getElementById('installationChargeInput')?.value ?? '',
+        user_detail_id: document.getElementById('docUserDetailSelect')?.value || '',
+        custom_terms: Array.from(document.querySelectorAll('#termsListContainer .prepare-quote-term-input')).map(i => i.value),
+        rows: rows
+    };
+}
+
+function saveQuotationDraft() {
+    const modalEl = document.getElementById('prepareQuotationModal');
+    if (!modalEl || !modalEl.classList.contains('show')) return;
+    const draft = collectQuotationDraft();
+    if (!draft) return;
+    const store = quotationDraftStorage();
+    if (!store) return;
+    try { store.setItem(QUOTATION_DRAFT_KEY, JSON.stringify(draft)); } catch (e) {}
+}
+
+let quotationDraftTimer = null;
+function scheduleQuotationDraftSave() {
+    if (quotationDraftTimer) clearTimeout(quotationDraftTimer);
+    quotationDraftTimer = setTimeout(function () {
+        quotationDraftTimer = null;
+        saveQuotationDraft();
+    }, 400);
+}
+
+document.getElementById('prepareQuotationForm')?.addEventListener('input', scheduleQuotationDraftSave);
+document.getElementById('prepareQuotationForm')?.addEventListener('change', scheduleQuotationDraftSave);
+
+function applyQuotationDraft(draft) {
+    const form = document.getElementById('prepareQuotationForm');
+    if (!form || !draft) return;
+
+    const domRows = Array.from(form.querySelectorAll('#prepareQuotationTable tbody tr'));
+    (draft.rows || []).forEach(saved => {
+        const tr = domRows.find(r => (r.querySelector('input[name="product_ids"]')?.value || '') === String(saved.product_id));
+        if (!tr) return;
+
+        const qtyInput = tr.querySelector('.prepare-quote-qty');
+        const unitInput = tr.querySelector('.prepare-quote-unit');
+        const rateInput = tr.querySelector('.prepare-quote-mes-rate');
+        const profitInput = tr.querySelector('.prepare-quote-mes-profit');
+
+        if (qtyInput && saved.quantity !== '' && saved.quantity !== null) qtyInput.value = saved.quantity;
+        if (unitInput && saved.unit) unitInput.value = saved.unit;
+
+        if (rateInput && saved.mes_rate !== '' && saved.mes_rate !== null) {
+            rateInput.value = saved.mes_rate;
+            rateInput.dispatchEvent(new Event('input', { bubbles: true }));
+        } else if (profitInput && saved.profit !== '' && saved.profit !== null) {
+            profitInput.value = saved.profit;
+            profitInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    });
+
+    const dwInput = document.getElementById('deliveryWeeksInput');
+    if (dwInput && draft.delivery_weeks) dwInput.value = draft.delivery_weeks;
+
+    const icInput = document.getElementById('installationChargeInput');
+    if (icInput && draft.installation_charge !== undefined && draft.installation_charge !== null) {
+        icInput.value = draft.installation_charge;
+    }
+
+    const userSelect = document.getElementById('docUserDetailSelect');
+    if (userSelect && draft.user_detail_id) {
+        const opt = Array.from(userSelect.options).find(o => String(o.value) === String(draft.user_detail_id));
+        if (opt) {
+            opt.hidden = false;
+            opt.disabled = false;
+            userSelect.value = draft.user_detail_id;
+        }
+    }
+
+    if (Array.isArray(draft.custom_terms) && draft.custom_terms.length > 0) {
+        const rfq = (typeof rfqData !== 'undefined') ? rfqData.find(item => String(item.id) === String(draft.rfq_id)) : null;
+        if (rfq && typeof renderDefaultTerms === 'function') {
+            renderDefaultTerms(rfq, draft.custom_terms);
+        }
+    }
+
+    if (typeof updatePrepareQuotationGrandTotal === 'function') updatePrepareQuotationGrandTotal();
+    if (typeof checkProfitWarning === 'function') checkProfitWarning();
+}
+
+function restoreQuotationDraft() {
+    const store = quotationDraftStorage();
+    if (!store) return;
+
+    let draft = null;
+    try {
+        const raw = store.getItem(QUOTATION_DRAFT_KEY);
+        if (!raw) return;
+        draft = JSON.parse(raw);
+    } catch (e) { return; }
+
+    if (!draft || !draft.rfq_id || !draft.saved_at || (Date.now() - draft.saved_at) > QUOTATION_DRAFT_MAX_AGE) {
+        clearQuotationDraft();
+        return;
+    }
+
+    const rfq = (typeof rfqData !== 'undefined') ? rfqData.find(item => String(item.id) === String(draft.rfq_id)) : null;
+    if (!rfq) return;
+
+    // Another form is already open (e.g. an unsaved RFQ draft). Leave this one
+    // for the next visit instead of stacking two modals on top of each other.
+    if (document.querySelector('.modal.show')) return;
+
+    try {
+        const form = document.getElementById('prepareQuotationForm');
+        if (form) form.dataset.hasSentEmail = draft.has_sent_email ? 'true' : 'false';
+        openEditQuotationModal(draft.mode || 'new', rfq.id);
+        applyQuotationDraft(draft);
+    } catch (e) {
+        console.warn('Quotation draft restore failed:', e);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(restoreQuotationDraft, 300);
+
+    const approvalModalEl = document.getElementById('sendForApprovalModal');
+    const approvalForm = document.getElementById('sendForApprovalForm');
+    const approvalRfqNoEl = document.getElementById('sendApprovalRfqNo');
+    const approvalSingleMsg = document.getElementById('sendApprovalSingleMsg');
+    const approvalSelectWrap = document.getElementById('sendApprovalSelectWrap');
+    const approvalQuotationList = document.getElementById('sendApprovalQuotationList');
+
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('.js-open-send-approval-modal');
+        if (!btn || !approvalModalEl || !approvalForm) return;
+        const action = btn.getAttribute('data-action') || '';
+        const rfqNo = btn.getAttribute('data-rfq-no') || '';
+        let quotations = [];
+        try {
+            quotations = JSON.parse(btn.getAttribute('data-quotations') || '[]');
+        } catch (err) {
+            quotations = [];
+        }
+
+        approvalForm.setAttribute('action', action);
+        if (approvalRfqNoEl) approvalRfqNoEl.textContent = rfqNo;
+
+        if (quotations.length > 1) {
+            if (approvalSingleMsg) approvalSingleMsg.classList.add('d-none');
+            if (approvalSelectWrap) approvalSelectWrap.classList.remove('d-none');
+            if (approvalQuotationList) {
+                approvalQuotationList.innerHTML = quotations.map(function (q, idx) {
+                    const checked = idx === 0 ? 'checked' : '';
+                    return '<label class="list-group-item list-group-item-action d-flex align-items-center gap-2 py-2">' +
+                        '<input class="form-check-input m-0" type="radio" name="quotation_id" value="' + q.id + '" ' + checked + ' required>' +
+                        '<span class="fw-semibold">' + q.number + '</span>' +
+                        '</label>';
+                }).join('');
+            }
+        } else {
+            if (approvalSelectWrap) approvalSelectWrap.classList.add('d-none');
+            if (approvalQuotationList) approvalQuotationList.innerHTML = '';
+            if (approvalSingleMsg) {
+                const qText = quotations.length === 1 ? ' (<strong>' + quotations[0].number + '</strong>)' : '';
+                approvalSingleMsg.innerHTML = 'Send this quotation' + qText + ' to the admin for approval?';
+                approvalSingleMsg.classList.remove('d-none');
+                if (quotations.length === 1 && approvalQuotationList) {
+                    approvalQuotationList.innerHTML = '<input type="hidden" name="quotation_id" value="' + quotations[0].id + '">';
+                }
+            }
+        }
+
+        bootstrap.Modal.getOrCreateInstance(approvalModalEl).show();
+    });
+});
 </script>
+
+<!-- Send for Approval Modal -->
+<div class="modal fade" id="sendForApprovalModal" tabindex="-1" aria-labelledby="sendForApprovalModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="post" id="sendForApprovalForm" action="">
+                {% csrf_token %}
+                <div class="modal-header bg-dark text-white py-2">
+                    <h6 class="modal-title mb-0" id="sendForApprovalModalLabel">
+                        <i class="bi bi-check2-circle me-1"></i>Send Quotation for Approval — <span id="sendApprovalRfqNo"></span>
+                    </h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p id="sendApprovalSingleMsg" class="mb-0">Send this quotation to the admin for approval?</p>
+                    <div id="sendApprovalSelectWrap" class="d-none">
+                        <p class="small text-muted mb-2">This RFQ has multiple quotations. Select the quotation to send for admin approval:</p>
+                        <div id="sendApprovalQuotationList" class="list-group"></div>
+                    </div>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success btn-sm">
+                        <i class="bi bi-check2-circle me-1"></i>Send for Approval
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Revise Quotation Confirmation Modal -->
+<div class="modal fade" id="reviseQuotationConfirmModal" tabindex="-1" aria-labelledby="reviseQuotationConfirmLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header bg-warning text-dark py-2 px-3">
+                <h5 class="modal-title fs-6 fw-semibold" id="reviseQuotationConfirmLabel">
+                    <i class="bi bi-pencil-square me-2"></i>Revise Quotation
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0">Prepare revised quotation for the selected product(s)?</p>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-warning btn-sm fw-semibold" id="confirmReviseQuotationBtn">
+                    <i class="bi bi-check2-circle me-1"></i>Continue
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+function openReviseQuotationConfirmModal(onConfirm) {
+    const modalEl = document.getElementById('reviseQuotationConfirmModal');
+    const confirmBtn = document.getElementById('confirmReviseQuotationBtn');
+    if (!modalEl || !confirmBtn) {
+        if (typeof onConfirm === 'function') onConfirm();
+        return;
+    }
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    confirmBtn.onclick = function () {
+        modal.hide();
+        if (typeof onConfirm === 'function') {
+            onConfirm();
+        }
+    };
+    modal.show();
+}
+</script>
+{% if is_app_engineer %}
+<script>
+(function() {
+    var STATUS_URL = "{% url 'rfq_approval_statuses' %}";
+    var pollTimer = null;
+
+    function escHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function renderQuotationCell(rfqId, info) {
+        var rfqNo = escHtml(info.rfq_no || '');
+        if (info.has_sent_email) {
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>'
+                + '</div>'
+                + '<div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">'
+                + '<i class="bi bi-check-circle me-1"></i>Quotation sent'
+                + '</div></div>';
+        }
+        if (info.status === 'APPROVED') {
+            var disabledAttr = info.can_send_mail ? '' : ' disabled';
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<button type="button" class="btn btn-primary btn-sm rfq-send-quotation-email-btn text-nowrap fw-semibold shadow-sm" '
+                + 'data-rfq-id="' + escHtml(rfqId) + '" data-rfq-no="' + rfqNo + '" data-has-sent-email="false"' + disabledAttr + '>'
+                + '<i class="bi bi-send me-1"></i>Send Mail</button>'
+                + '</div>'
+                + '<div class="text-success text-center mt-1" style="font-size: 0.68rem; line-height: 1.15;">'
+                + '<i class="bi bi-patch-check me-1"></i>Approved by admin'
+                + '</div></div>';
+        }
+        if (info.status === 'DENIED') {
+            var revDisabledAttr = info.has_products ? '' : ' disabled';
+            var remarksText = info.remarks ? ': ' + escHtml(info.remarks) : '';
+            return '<div class="d-flex flex-column align-items-center">'
+                + '<div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">'
+                + '<button type="button" class="btn btn-warning text-dark btn-sm rfq-prepare-quotation-btn text-nowrap fw-semibold" '
+                + 'data-rfq-id="' + escHtml(rfqId) + '" data-rfq-no="' + rfqNo + '"' + revDisabledAttr + '>'
+                + '<i class="bi bi-arrow-repeat me-1"></i>Revise Quotation</button>'
+                + '</div>'
+                + '<div class="text-danger text-center mt-1" style="font-size: 0.68rem; line-height: 1.15; max-width: 230px;">'
+                + '<i class="bi bi-x-circle me-1"></i>Denied' + remarksText
+                + '</div></div>';
+        }
+        return null;
+    }
+
+    function pollPendingApprovals() {
+        var cells = document.querySelectorAll('td[data-pending-approval-rfq-id]');
+        if (!cells.length) {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            return;
+        }
+        var ids = [];
+        cells.forEach(function(cell) {
+            var id = cell.getAttribute('data-pending-approval-rfq-id');
+            if (id) ids.push(id);
+        });
+        if (!ids.length) return;
+
+        fetch(STATUS_URL + '?rfq_ids=' + encodeURIComponent(ids.join(',')), {
+            credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        })
+        .then(function(res) { return res.ok ? res.json() : null; })
+        .then(function(data) {
+            if (!data || !data.statuses) return;
+            cells.forEach(function(cell) {
+                var id = cell.getAttribute('data-pending-approval-rfq-id');
+                var info = data.statuses[id];
+                if (!info || info.status === 'PENDING') return;
+                var newHtml = renderQuotationCell(id, info);
+                if (newHtml !== null) {
+                    cell.innerHTML = newHtml;
+                    cell.removeAttribute('data-pending-approval-rfq-id');
+                }
+            });
+            if (!document.querySelectorAll('td[data-pending-approval-rfq-id]').length && pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        })
+        .catch(function() {});
+    }
+
+    if (document.querySelectorAll('td[data-pending-approval-rfq-id]').length) {
+        pollTimer = setInterval(pollPendingApprovals, 3000);
+    }
+})();
+</script>
+{% endif %}
 {% endblock %}
 
 
