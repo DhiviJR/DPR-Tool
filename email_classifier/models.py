@@ -46,6 +46,7 @@ class EmailRecord(models.Model):
     important_details = models.TextField(blank=True)
     source = models.CharField(max_length=20, default='manual')
     imap_uid = models.CharField(max_length=255, blank=True, null=True, unique=True)
+    account_email = models.CharField(max_length=255, blank=True, default='', db_index=True)
     received_at = models.DateTimeField(default=timezone.now, db_index=True)
     reviewed = models.BooleanField(default=False)
     is_added_to_rfq = models.BooleanField(default=False, db_index=True, help_text="Indicates if enquiry email has been added to RFQ system")

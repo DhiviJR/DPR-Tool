@@ -337,7 +337,7 @@
                         <input type="text" class="form-control form-control-sm user-multi-filter" placeholder="Search user..." autocomplete="off">
                     </div>
                     <div class="user-multi-options">
-                        {% for u in user_details_list %}
+                        {% for u in unlinked_user_details_list %}
                         <div class="user-multi-option" data-id="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-display="{{ u.user_name }}{% if u.user_designation %} ({{ u.user_designation }}){% endif %}">
                             <input type="checkbox" class="form-check-input user-multi-checkbox" data-id="{{ u.id }}">
                             <span class="fw-semibold">{{ u.user_name }}</span>
@@ -482,7 +482,7 @@
                                         <input type="text" class="form-control form-control-sm user-multi-filter" placeholder="Search user..." autocomplete="off">
                                     </div>
                                     <div class="user-multi-options">
-                                        {% for u in user_details_list %}
+                                        {% for u in customer.available_users %}
                                         <div class="user-multi-option" data-id="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-display="{{ u.user_name }}{% if u.user_designation %} ({{ u.user_designation }}){% endif %}">
                                             <input type="checkbox" class="form-check-input user-multi-checkbox" data-id="{{ u.id }}" {% if u.id in customer.user_ids_list %}checked{% endif %}>
                                             <span class="fw-semibold">{{ u.user_name }}</span>

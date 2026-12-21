@@ -106,7 +106,7 @@
         wrap.appendChild(trigger);
         sel.classList.add('dpr-select-native');
         sel.setAttribute('tabindex', '-1');
-        document.body.appendChild(panel);
+        (sel.closest('.modal') || document.body).appendChild(panel);
 
         sel.dataset.dprSelectReady = '1';
 
@@ -145,6 +145,7 @@
             var shown = 0;
             for (var i = 0; i < sel.options.length; i++) {
                 var opt = sel.options[i];
+                if (opt.hidden) continue;
                 var txt = textOf(opt);
                 if (q && txt.toLowerCase().indexOf(q) === -1) continue;
                 var item = document.createElement('div');

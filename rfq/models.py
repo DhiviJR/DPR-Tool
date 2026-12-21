@@ -36,6 +36,8 @@ class RFQ(models.Model):
     
     # Flag to track if quotation has been prepared
     quotation_prepared = models.BooleanField(default=False, help_text="Indicates if quotation has been prepared/generated")
+    price_request_to_purchase = models.BooleanField(default=False, help_text="Indicates if price request was sent to Purchase role")
+    price_sent_by_purchase = models.BooleanField(default=False, help_text="Indicates if Purchase sent price details back to App Engineer")
     
     # Flag to track if customer has confirmed the quotation
     customer_confirmed = models.BooleanField(default=False, help_text="Indicates if customer has confirmed the quotation")
@@ -347,3 +349,44 @@ class RFQQuotationApprovalLog(models.Model):
 
     def __str__(self):
         return f"{self.rfq_no} ({self.quotation_no or 'No Quote'}) - {self.status} by {self.requested_by_username}"
+
+
+class MarginApprovalRequest(models.Model):
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('APPROVED', 'Approved'),
+        ('DENIED', 'Denied'),
+    ]
+    rfq = models.ForeignKey(RFQ, on_delete=models.CASCADE, related_name='margin_approval_requests')
+    rfq_no = models.CharField(max_length=100, blank=True, default='')
+    user_detail_name = models.CharField(max_length=255, blank=True, default='')
+    user_margin = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    min_allowed_profit = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    requested_profit = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    details = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='margin_approval_requests_sent'
+    )
+    requested_by_username = models.CharField(max_length=150, blank=True, default='')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='margin_approval_requests_decided'
+    )
+    decided_by_username = models.CharField(max_length=150, blank=True, default='')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    remarks = models.TextField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-requested_at', '-id']
+
+    def __str__(self):
+        return f"Margin {self.rfq_no} ({self.requested_profit}% < {self.min_allowed_profit}%) - {self.status}"

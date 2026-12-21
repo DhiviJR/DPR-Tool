@@ -1504,13 +1504,30 @@ def _send_rfq_supplier_price_requests(
         cc_list = normalize_email_list(cc_emails or [])
 
         try:
+            from django.core.mail import get_connection
+            from .models import EmailConfiguration
+            purchase_cfg = EmailConfiguration.objects.filter(config_type='PURCHASE').first()
+            if purchase_cfg and purchase_cfg.email_user and purchase_cfg.get_password():
+                conn = get_connection(
+                    host=purchase_cfg.smtp_host,
+                    port=purchase_cfg.smtp_port,
+                    username=purchase_cfg.email_user,
+                    password=purchase_cfg.get_password(),
+                    use_ssl=purchase_cfg.use_ssl,
+                    use_tls=purchase_cfg.use_tls,
+                )
+                sender_email = purchase_cfg.default_from_email or purchase_cfg.email_user
+            else:
+                conn = None
+                sender_email = settings.DEFAULT_FROM_EMAIL
             email = EmailMessage(
                 subject=subject,
                 body=message,
-                from_email=settings.DEFAULT_FROM_EMAIL,
+                from_email=sender_email,
                 to=[getattr(settings, 'SUPPLIER_RFQ_TO_EMAIL', 'purchase@mesinstruments.co.in')],  # Host copy recipient (purchase@mesinstruments.co.in); suppliers stay in BCC
                 bcc=recipient_list,
                 cc=cc_list,
+                connection=conn,
             )
             for att_payload in attachment_payloads:
                 email.attach(*att_payload)
@@ -2519,7 +2536,7 @@ def _resequence_product_type_fields(product_type):
             f.save(update_fields=['sort_order'])
 
 
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def region_details(request):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -2578,7 +2595,7 @@ def region_details(request):
     })
 
 
-@role_required('ADMIN', 'PURCHASE')
+@role_required('ADMIN', 'PURCHASE', 'APP_ENGINEER')
 def product_type_master(request):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -4858,9 +4875,16 @@ def _preserve_customer_form_draft(request, customer_name, region, email, phone_n
         pass
 
 
-@role_required('ADMIN', 'SALES')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
 def customer_details(request):
-    user_details_list = UserDetail.objects.order_by('user_name')
+    user_details_list = list(UserDetail.objects.order_by('user_name'))
+
+    # Map each user_id -> set of customer_ids they are currently linked to
+    user_to_customer_ids = {}
+    for cid, uid in Customer.objects.filter(user_detail__isnull=False).values_list('id', 'user_detail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
+    for cid, uid in Customer.user_details.through.objects.values_list('customer_id', 'userdetail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
     if request.method == 'POST':
         action = request.POST.get('action')
         customer_id = request.POST.get('customer_id')
@@ -5107,9 +5131,18 @@ def customer_details(request):
     )
     region_options = region_names + sorted(r for r in used_region_names if r not in region_names)
 
+    unlinked_user_details_list = [u for u in user_details_list if u.id not in user_to_customer_ids]
+    for c in customers:
+        c_uids = set(getattr(c, 'user_ids_list', []))
+        c.available_users = [
+            u for u in user_details_list
+            if (u.id not in user_to_customer_ids) or (u.id in c_uids)
+        ]
+
     return render(request, 'customer_details.html', {
         'customers': customers,
         'user_details_list': user_details_list,
+        'unlinked_user_details_list': unlinked_user_details_list,
         'search_query': search_query,
         'prefill_data': prefill_data,
         'region_options': region_options
@@ -5343,7 +5376,7 @@ def export_customer_master(request):
     return response
 
 
-@role_required('ADMIN', 'SALES', 'APP_ENGINEER')
+@role_required('ADMIN', 'SALES', 'APP_ENGINEER', 'PURCHASE')
 def rfq_details(request):
     if request.method == 'POST':
         action = request.POST.get('action')
@@ -5562,7 +5595,8 @@ def rfq_details(request):
                         remarks=remarks or None,
                         attachment=None,
                         source_email=source_email_obj,
-                        quotation_sub_category=(source_email_obj.quotation_sub_category if source_email_obj else '')
+                        quotation_sub_category=(source_email_obj.quotation_sub_category if source_email_obj else ''),
+                        price_request_to_purchase=(request.POST.get('request_for_price') == '1')
                     )
                     from rfq.models import RFQAttachment
                     first_saved_att = None
@@ -6147,6 +6181,49 @@ def rfq_details(request):
     if rfq_id_filter.isdigit():
         rfqs_to_display = [r for r in all_rfqs if r.id == int(rfq_id_filter)]
 
+    sub_category_filter = request.GET.get('sub_category', 'all').strip().upper()
+    if sub_category_filter not in ('ALL', 'STANDARD', 'NON_STANDARD', 'PROJECT_PROPOSAL'):
+        sub_category_filter = 'ALL'
+
+    if sub_category_filter != 'ALL':
+        rfqs_to_display = [
+            r for r in rfqs_to_display
+            if (getattr(r, 'quotation_sub_category', '') or '') == sub_category_filter
+        ]
+
+    sub_cat_due_days = {
+        'STANDARD': 3,
+        'NON_STANDARD': 5,
+        'PROJECT_PROPOSAL': 10,
+    }
+
+    confirmed_ids = {r.id for r in confirmed_rfqs}
+
+    if getattr(request.user, 'role', '') == 'PURCHASE':
+        rfqs_to_display = [r for r in rfqs_to_display if getattr(r, 'price_request_to_purchase', False) or getattr(r, 'price_sent_by_purchase', False)]
+
+    def _is_rfq_beyond_due(r):
+        due_days = sub_cat_due_days.get(getattr(r, 'quotation_sub_category', '') or '', 3)
+        base_date = getattr(r, 'mail_date', None) or (
+            timezone.localtime(r.created_at).date() if getattr(r, 'created_at', None) else today_local
+        )
+        return (today_local - base_date).days >= due_days
+
+    tab_filter = request.GET.get('tab', 'all')
+    if tab_filter not in ('all', 'priority', 'focus'):
+        tab_filter = 'all'
+
+    priority_tab_counts = {
+        'all': len(rfqs_to_display),
+        'priority': sum(1 for r in rfqs_to_display if r.id not in confirmed_ids and not _is_rfq_beyond_due(r)),
+        'focus': sum(1 for r in rfqs_to_display if r.id not in confirmed_ids and _is_rfq_beyond_due(r)),
+    }
+
+    if tab_filter == 'priority':
+        rfqs_to_display = [r for r in rfqs_to_display if r.id not in confirmed_ids and not _is_rfq_beyond_due(r)]
+    elif tab_filter == 'focus':
+        rfqs_to_display = [r for r in rfqs_to_display if r.id not in confirmed_ids and _is_rfq_beyond_due(r)]
+
     tab_counts = {
         'all': len(all_rfqs),
         'today': len(today_rfqs),
@@ -6158,6 +6235,15 @@ def rfq_details(request):
     rfq_payloads = []
     cached_next_quote_no = _get_next_mes_quote_base_no()
     for rfq in rfqs_to_display:
+        sub_cat = getattr(rfq, 'quotation_sub_category', '') or ''
+        if sub_cat:
+            due_days = sub_cat_due_days.get(sub_cat, 3)
+            base_date = getattr(rfq, 'mail_date', None) or (
+                timezone.localtime(rfq.created_at).date() if getattr(rfq, 'created_at', None) else today_local
+            )
+            rfq.sub_category_days_remaining = due_days - (today_local - base_date).days
+        else:
+            rfq.sub_category_days_remaining = None
         row_class = rfq.row_class
         quotes = list(rfq.quotations.all())
         quotes_desc = sorted(quotes, key=lambda q: (q.created_at or timezone.now(), q.id), reverse=True)
@@ -6338,17 +6424,52 @@ def rfq_details(request):
         if pt.name:
             product_types_specs_data[pt.name.upper()] = pt_dict
 
+    all_user_details = list(UserDetail.objects.order_by('user_name'))
+    linked_user_ids = set(
+        Customer.objects.filter(user_detail__isnull=False).values_list('user_detail_id', flat=True)
+    )
+    linked_user_ids.update(
+        Customer.user_details.through.objects.values_list('userdetail_id', flat=True)
+    )
+    unlinked_user_details_list = [u for u in all_user_details if u.id not in linked_user_ids]
+
+    from rfq.models import MarginApprovalRequest
+    pending_margin_rfq_ids = set(
+        MarginApprovalRequest.objects.filter(status='PENDING').values_list('rfq_id', flat=True)
+    )
+    approved_margin_profit_map = {}
+    for req_rfq_id, req_profit in MarginApprovalRequest.objects.filter(status='APPROVED').order_by('rfq_id', '-decided_at', '-id').values_list('rfq_id', 'requested_profit'):
+        if req_rfq_id not in approved_margin_profit_map and req_profit is not None:
+            approved_margin_profit_map[req_rfq_id] = str(req_profit)
+    denied_margin_remarks_map = {}
+    for req_rfq_id, req_rem in MarginApprovalRequest.objects.filter(status='DENIED').order_by('rfq_id', '-decided_at', '-id').values_list('rfq_id', 'remarks'):
+        if req_rfq_id not in denied_margin_remarks_map:
+            denied_margin_remarks_map[req_rfq_id] = req_rem or 'Denied by Admin'
+    for r in rfqs_to_display:
+        r.has_pending_margin_approval = (r.id in pending_margin_rfq_ids)
+        r.has_approved_margin_approval = (r.id in approved_margin_profit_map) and not r.has_pending_margin_approval
+        r.approved_margin_profit = approved_margin_profit_map.get(r.id, '')
+        r.denied_margin_remarks = denied_margin_remarks_map.get(r.id, '') if (not r.has_pending_margin_approval and not r.has_approved_margin_approval) else ''
+        r.has_any_supplier_price = (
+            any(sp.price is not None and sp.price > 0 for p in r.products.all() for sp in p.supplier_prices.all())
+            or any(p.rate_per_unit is not None and p.rate_per_unit > 0 for p in r.products.all())
+        )
+
     return render(request, 'rfq_details.html', {
         'rfqs': rfqs_to_display,
         'customers': customers,
         'suppliers': suppliers,
-        'user_details_list': UserDetail.objects.order_by('user_name'),
+        'user_details_list': all_user_details,
+        'unlinked_user_details_list': unlinked_user_details_list,
         'product_type_choices': product_type_choices,
         'product_types_specs_data': product_types_specs_data,
         'rfq_payloads': rfq_payloads,
         'default_supplier_email_subject': _get_default_supplier_email_subject(),
         'default_supplier_email_body': _get_default_supplier_email_body(),
         'status_filter': status_filter,
+        'tab_filter': tab_filter,
+        'sub_category_filter': sub_category_filter,
+        'priority_tab_counts': priority_tab_counts,
         'tab_counts': tab_counts,
         'next_rfq_no': next_rfq_no,
         'email_prefill_products_json': email_prefill_products_json,
@@ -6561,6 +6682,57 @@ def rfq_approval_statuses(request):
 
 
 @login_required
+def price_request_status(request):
+    """Return which rfq_ids still have price_request_to_purchase=True."""
+    raw_ids = request.GET.get('rfq_ids', '')
+    rfq_ids = [int(x) for x in raw_ids.split(',') if x.strip().isdigit()]
+    pending_ids = []
+    if rfq_ids:
+        pending_ids = list(
+            RFQ.objects.filter(id__in=rfq_ids, price_request_to_purchase=True).values_list('id', flat=True)
+        )
+    return JsonResponse({'pending_ids': pending_ids})
+
+
+@login_required
+def pending_purchase_price_requests(request):
+    """Return RFQs with price_request_to_purchase=True for Purchase role."""
+    if getattr(request.user, 'role', '') != 'PURCHASE' and not request.user.is_superuser:
+        return JsonResponse({'requests': []})
+    qs = RFQ.objects.filter(price_request_to_purchase=True).select_related('customer').order_by('-id')
+    items = []
+    for r in qs:
+        items.append({
+            'id': r.id,
+            'rfq_no': r.rfq_no or f'RFQ #{r.id}',
+            'customer': r.customer.customer_name if r.customer else '',
+            'enquiry_details': (r.enquiry_details or '')[:120],
+            'mail_date': str(r.mail_date or ''),
+        })
+    return JsonResponse({'requests': items})
+
+
+@role_required('ADMIN', 'PURCHASE')
+def send_price_to_engineer(request, rfq_id):
+    """Mark price request as completed by Purchase and send back to Application Engineer."""
+    if request.method == 'POST':
+        rfq = get_object_or_404(RFQ, pk=rfq_id)
+        from rfq.models import RFQSupplierPrice
+        has_price = (
+            RFQSupplierPrice.objects.filter(product__rfq=rfq, price__gt=0).exists()
+            or rfq.products.filter(rate_per_unit__gt=0).exists()
+        )
+        if not has_price:
+            messages.error(request, f'Please update supplier & price details for {rfq.rfq_no} (click Edit) before sending to Application Engineer.')
+            return redirect('rfq_details')
+        rfq.price_request_to_purchase = False
+        rfq.price_sent_by_purchase = True
+        rfq.save(update_fields=['price_request_to_purchase', 'price_sent_by_purchase'])
+        messages.success(request, f'Price details for {rfq.rfq_no} sent to Application Engineer.')
+    return redirect('rfq_details')
+
+
+@login_required
 @role_required('APP_ENGINEER')
 def rfq_send_for_approval(request, rfq_id):
     """Application Engineer sends the prepared quotation to the admin for approval."""
@@ -6747,7 +6919,7 @@ def rfq_sla_alerts(request):
             alerts.append({
                 'id': rfq.id,
                 'rfq_no': rfq.rfq_no or f'RFQ-{rfq.id}',
-                'customer': rfq.customer.name if rfq.customer else '',
+                'customer': rfq.customer.customer_name if rfq.customer else '',
                 'sub_category': rfq.quotation_sub_category,
                 'sub_category_label': rfq.get_quotation_sub_category_display(),
                 'days_pending': days_pending,
@@ -6795,9 +6967,16 @@ def rfq_pending_approvals(request):
         )
 
 
-@role_required('ADMIN')
+@role_required('ADMIN', 'APP_ENGINEER', 'PURCHASE')
 def supplier_details(request):
-    user_details_list = UserDetail.objects.order_by('user_name')
+    user_details_list = list(UserDetail.objects.order_by('user_name'))
+
+    # Map each user_id -> set of customer_ids they are currently linked to
+    user_to_customer_ids = {}
+    for cid, uid in Customer.objects.filter(user_detail__isnull=False).values_list('id', 'user_detail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
+    for cid, uid in Customer.user_details.through.objects.values_list('customer_id', 'userdetail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
     if request.method == 'POST':
         action = request.POST.get('action')
         supplier_id = request.POST.get('supplier_id')
@@ -7183,7 +7362,7 @@ def export_supplier_master(request):
     return response
 
 
-@role_required('ADMIN')
+@role_required('ADMIN', 'APP_ENGINEER')
 def user_details(request):
     return_url = request.POST.get('return_url', '').strip() or request.GET.get('return_url', '').strip()
     if request.method == 'POST':
@@ -7193,6 +7372,16 @@ def user_details(request):
         user_number = request.POST.get('user_number', '').strip()
         user_mail_id = request.POST.get('user_mail_id', '').strip()
         user_designation = request.POST.get('user_designation', '').strip()
+        margin_raw = request.POST.get('margin', '').strip()
+        margin_val = None
+        if margin_raw:
+            try:
+                margin_val = Decimal(margin_raw.replace('%', '').strip())
+            except Exception:
+                messages.error(request, 'Enter a valid margin percentage (e.g. 65 or 75).')
+                if return_url:
+                    return redirect(f"/user-details/?return_url={quote(return_url)}")
+                return redirect('user_details')
 
         if action in ('add', 'edit'):
             if not user_name:
@@ -7219,6 +7408,7 @@ def user_details(request):
                 user_number=user_number or None,
                 user_mail_id=user_mail_id or None,
                 user_designation=user_designation or None,
+                margin=margin_val,
             )
             messages.success(request, f'User detail "{new_ud.user_name}" added successfully.')
             if return_url:
@@ -7233,7 +7423,8 @@ def user_details(request):
             ud.user_number = user_number or None
             ud.user_mail_id = user_mail_id or None
             ud.user_designation = user_designation or None
-            ud.save(update_fields=['user_name', 'user_number', 'user_mail_id', 'user_designation', 'updated_at'])
+            ud.margin = margin_val
+            ud.save(update_fields=['user_name', 'user_number', 'user_mail_id', 'user_designation', 'margin', 'updated_at'])
             messages.success(request, 'User detail updated successfully.')
             if return_url:
                 delim = '&' if '?' in return_url else '?'
@@ -7251,7 +7442,14 @@ def user_details(request):
         return redirect('user_details')
 
     search_query = request.GET.get('search', '').strip()
-    user_details_list = UserDetail.objects.order_by('user_name')
+    user_details_list = list(UserDetail.objects.order_by('user_name'))
+
+    # Map each user_id -> set of customer_ids they are currently linked to
+    user_to_customer_ids = {}
+    for cid, uid in Customer.objects.filter(user_detail__isnull=False).values_list('id', 'user_detail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
+    for cid, uid in Customer.user_details.through.objects.values_list('customer_id', 'userdetail_id'):
+        user_to_customer_ids.setdefault(uid, set()).add(cid)
     if search_query:
         user_details_list = user_details_list.filter(
             Q(user_name__icontains=search_query) |
@@ -10302,21 +10500,29 @@ def sync_all_mail(request):
     has_more = False
     inbox_total = 0
 
-    imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
-    imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
-    imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
-    imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+    if getattr(request.user, 'role', '') == 'PURCHASE':
+        from .models import EmailConfiguration
+        purchase_cfg = EmailConfiguration.objects.filter(config_type='PURCHASE').first()
+        imap_host = purchase_cfg.imap_host if purchase_cfg else 'mail.mesinstruments.co.in'
+        imap_port = int(purchase_cfg.imap_port) if purchase_cfg else 993
+        imap_user = purchase_cfg.email_user if purchase_cfg else ''
+        imap_password = purchase_cfg.get_password() if purchase_cfg else ''
+    else:
+        imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
+        imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
+        imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
+        imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
 
-    if not imap_user or not imap_password:
-        try:
-            from .email_config_utils import load_email_settings_to_runtime
-            load_email_settings_to_runtime()
-            imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
-            imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
-            imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
-            imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
-        except Exception:
-            pass
+        if not imap_user or not imap_password:
+            try:
+                from .email_config_utils import load_email_settings_to_runtime
+                load_email_settings_to_runtime()
+                imap_host = getattr(settings, 'EMAIL_IMAP_HOST', 'mail.mesinstruments.co.in')
+                imap_port = int(getattr(settings, 'EMAIL_IMAP_PORT', 993))
+                imap_user = getattr(settings, 'EMAIL_HOST_USER', '')
+                imap_password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+            except Exception:
+                pass
 
     mail_client = None
     try:
@@ -10435,6 +10641,7 @@ def sync_all_mail(request):
                                 'subject': message['subject'],
                                 'body': message['body'],
                                 'source': 'imap',
+                                'account_email': imap_user or '',
                                 'received_at': message.get('date') or timezone.now(),
                                 'ai_category': result['category'],
                                 'confidence': result['confidence'],
@@ -11807,11 +12014,12 @@ def email_settings_view(request):
         load_email_settings_to_runtime
     )
 
-    config = EmailConfiguration.objects.filter(is_active=True).first()
+    config = EmailConfiguration.objects.filter(config_type='PRIMARY', is_active=True).first()
     if not config:
-        config = EmailConfiguration.objects.first()
+        config = EmailConfiguration.objects.filter(config_type='PRIMARY').first()
         if not config:
             config = EmailConfiguration.objects.create(
+                config_type='PRIMARY',
                 smtp_host='mail.mesinstruments.co.in',
                 smtp_port=465,
                 email_user='info@mesinstruments.co.in',
@@ -11822,6 +12030,23 @@ def email_settings_view(request):
                 imap_port=993,
                 is_active=True
             )
+
+    purchase_config = EmailConfiguration.objects.filter(config_type='PURCHASE').first()
+    if not purchase_config:
+        purchase_config = EmailConfiguration(
+            config_type='PURCHASE',
+            smtp_host='mail.mesinstruments.co.in',
+            smtp_port=465,
+            email_user='purchase@mesinstruments.co.in',
+            use_ssl=True,
+            use_tls=False,
+            default_from_email='purchase@mesinstruments.co.in',
+            imap_host='mail.mesinstruments.co.in',
+            imap_port=993,
+            is_active=True
+        )
+        purchase_config.set_password('Purchase@171921')
+        purchase_config.save()
 
     if request.method == 'POST':
         action = request.POST.get('action', 'save')
@@ -11845,6 +12070,25 @@ def email_settings_view(request):
 
             ok, msg = test_imap_connection(host, port, user, password)
             return JsonResponse({'status': 'ok' if ok else 'error', 'message': msg})
+
+        elif action == 'save_purchase':
+            purchase_config.email_user = request.POST.get('email_user', purchase_config.email_user).strip()
+            purchase_config.default_from_email = request.POST.get('default_from_email', purchase_config.default_from_email).strip() or purchase_config.email_user
+            purchase_config.smtp_host = request.POST.get('smtp_host', purchase_config.smtp_host).strip() or 'mail.mesinstruments.co.in'
+            try:
+                purchase_config.smtp_port = int(request.POST.get('smtp_port', purchase_config.smtp_port) or 465)
+            except ValueError:
+                purchase_config.smtp_port = 465
+            try:
+                purchase_config.imap_port = int(request.POST.get('imap_port', purchase_config.imap_port) or 993)
+            except ValueError:
+                purchase_config.imap_port = 993
+            new_pw = request.POST.get('email_password', '').strip()
+            if new_pw:
+                purchase_config.set_password(new_pw)
+            purchase_config.save()
+            messages.success(request, "Purchase email settings updated successfully.")
+            return redirect('email_settings')
 
         elif action == 'send_test_email':
             test_recipient = request.POST.get('test_recipient', '').strip()
@@ -11903,10 +12147,14 @@ def email_settings_view(request):
             return redirect('email_settings')
 
     current_password = config.get_password() if config else ''
+    purchase_password = purchase_config.get_password() if purchase_config else ''
     return render(request, 'email_settings.html', {
         'config': config,
         'has_password': bool(config and config.encrypted_password),
         'current_password': current_password,
+        'purchase_config': purchase_config,
+        'purchase_has_password': bool(purchase_config and purchase_config.encrypted_password),
+        'purchase_password': purchase_password,
     })
 
 
@@ -11948,3 +12196,189 @@ def ae_section_details(request, section):
         'today_count': today_items.count(),
         'total_count': total_items.count(),
     })
+
+
+@login_required
+def send_margin_approval_request(request, rfq_id):
+    """Create or check a MarginApprovalRequest when profit % is discounted below the allowed minimum."""
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'error': 'POST required.'}, status=405)
+    from rfq.models import MarginApprovalRequest
+    rfq = get_object_or_404(RFQ, pk=rfq_id)
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except Exception:
+        payload = {}
+
+    user_detail_name = str(payload.get('user_detail_name') or '').strip()
+    details = str(payload.get('details') or '').strip()
+    try:
+        user_margin = Decimal(str(payload.get('user_margin')))
+        min_allowed = Decimal(str(payload.get('min_allowed_profit')))
+        requested_profit = Decimal(str(payload.get('requested_profit')))
+    except Exception:
+        return JsonResponse({'success': False, 'error': 'Invalid margin or profit values.'}, status=400)
+
+    # If Admin already approved a request for this RFQ with requested_profit <= current requested_profit, allow immediately
+    approved_req = MarginApprovalRequest.objects.filter(
+        rfq=rfq,
+        status='APPROVED',
+        requested_profit__lte=requested_profit,
+    ).order_by('-decided_at', '-id').first()
+    if approved_req:
+        return JsonResponse({'success': True, 'already_approved': True, 'message': 'Admin already approved this discount.'})
+
+    # Avoid duplicate PENDING request for the same RFQ (update existing if present)
+    existing_pending = MarginApprovalRequest.objects.filter(
+        rfq=rfq,
+        status='PENDING',
+    ).first()
+    if existing_pending:
+        existing_pending.user_detail_name = user_detail_name
+        existing_pending.user_margin = user_margin
+        existing_pending.min_allowed_profit = min_allowed
+        existing_pending.requested_profit = requested_profit
+        existing_pending.details = details
+        existing_pending.requested_by = request.user
+        existing_pending.requested_by_username = request.user.username
+        existing_pending.save()
+        return JsonResponse({'success': True, 'already_pending': True, 'message': 'Approval request updated and pending with Admin.'})
+
+    req_obj = MarginApprovalRequest.objects.create(
+        rfq=rfq,
+        rfq_no=rfq.rfq_no or f'RFQ #{rfq.id}',
+        user_detail_name=user_detail_name,
+        user_margin=user_margin,
+        min_allowed_profit=min_allowed,
+        requested_profit=requested_profit,
+        details=details,
+        status='PENDING',
+        requested_by=request.user,
+        requested_by_username=request.user.username,
+    )
+    return JsonResponse({
+        'success': True,
+        'request_id': req_obj.id,
+        'message': 'Margin discount approval request sent to Admin.',
+    })
+
+
+@login_required
+def pending_margin_approvals(request):
+    """Return pending MarginApprovalRequests for Admin."""
+    if not (request.user.is_superuser or getattr(request.user, 'role', '') == 'ADMIN'):
+        return JsonResponse({'requests': []})
+    from rfq.models import MarginApprovalRequest
+    qs = MarginApprovalRequest.objects.filter(status='PENDING').select_related('rfq', 'rfq__customer').order_by('-requested_at', '-id')
+    items = []
+    for r in qs:
+        items.append({
+            'id': r.id,
+            'rfq_id': r.rfq_id,
+            'rfq_no': r.rfq_no or (r.rfq.rfq_no if r.rfq else ''),
+            'customer_name': r.rfq.customer.customer_name if (r.rfq and r.rfq.customer) else '',
+            'user_detail_name': r.user_detail_name,
+            'user_margin': str(r.user_margin or ''),
+            'min_allowed_profit': str(r.min_allowed_profit or ''),
+            'requested_profit': str(r.requested_profit or ''),
+            'details': r.details,
+            'requested_by': r.requested_by_username,
+            'requested_at': timezone.localtime(r.requested_at).strftime('%d %b %Y, %I:%M %p') if r.requested_at else '',
+        })
+    return JsonResponse({'requests': items})
+
+
+@login_required
+def margin_approval_status(request):
+    """Return latest MarginApprovalRequest status for given rfq_ids."""
+    from rfq.models import MarginApprovalRequest
+    raw_ids = request.GET.get('rfq_ids', '')
+    rfq_ids = [int(x) for x in raw_ids.split(',') if x.strip().isdigit()]
+    statuses = {}
+    remarks = {}
+    if rfq_ids:
+        for r in MarginApprovalRequest.objects.filter(rfq_id__in=rfq_ids).order_by('rfq_id', '-requested_at', '-id'):
+            if str(r.rfq_id) not in statuses:
+                statuses[str(r.rfq_id)] = r.status
+                remarks[str(r.rfq_id)] = r.remarks or ''
+    return JsonResponse({'statuses': statuses, 'remarks': remarks})
+
+
+@login_required
+def price_request_status(request):
+    """Return which rfq_ids still have price_request_to_purchase=True."""
+    raw_ids = request.GET.get('rfq_ids', '')
+    rfq_ids = [int(x) for x in raw_ids.split(',') if x.strip().isdigit()]
+    pending_ids = []
+    if rfq_ids:
+        pending_ids = list(
+            RFQ.objects.filter(id__in=rfq_ids, price_request_to_purchase=True).values_list('id', flat=True)
+        )
+    return JsonResponse({'pending_ids': pending_ids})
+
+
+@login_required
+def pending_purchase_price_requests(request):
+    """Return RFQs with price_request_to_purchase=True for Purchase role."""
+    if getattr(request.user, 'role', '') != 'PURCHASE' and not request.user.is_superuser:
+        return JsonResponse({'requests': []})
+    qs = RFQ.objects.filter(price_request_to_purchase=True).select_related('customer').order_by('-id')
+    items = []
+    for r in qs:
+        items.append({
+            'id': r.id,
+            'rfq_no': r.rfq_no or f'RFQ #{r.id}',
+            'customer': r.customer.customer_name if r.customer else '',
+            'enquiry_details': (r.enquiry_details or '')[:120],
+            'mail_date': str(r.mail_date or ''),
+        })
+    return JsonResponse({'requests': items})
+
+
+@role_required('ADMIN', 'PURCHASE')
+def send_price_to_engineer(request, rfq_id):
+    """Mark price request as completed by Purchase and send back to Application Engineer."""
+    if request.method == 'POST':
+        rfq = get_object_or_404(RFQ, pk=rfq_id)
+        from rfq.models import RFQSupplierPrice
+        has_price = (
+            RFQSupplierPrice.objects.filter(product__rfq=rfq, price__gt=0).exists()
+            or rfq.products.filter(rate_per_unit__gt=0).exists()
+        )
+        if not has_price:
+            messages.error(request, f'Please update supplier & price details for {rfq.rfq_no} (click Edit) before sending to Application Engineer.')
+            return redirect('rfq_details')
+        rfq.price_request_to_purchase = False
+        rfq.price_sent_by_purchase = True
+        rfq.save(update_fields=['price_request_to_purchase', 'price_sent_by_purchase'])
+        messages.success(request, f'Price details for {rfq.rfq_no} sent to Application Engineer.')
+    return redirect('rfq_details')
+
+
+@login_required
+def decide_margin_approval(request, req_id):
+    """Approve or deny a MarginApprovalRequest (Admin only)."""
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'error': 'POST required.'}, status=405)
+    if not (request.user.is_superuser or getattr(request.user, 'role', '') == 'ADMIN'):
+        return JsonResponse({'success': False, 'error': 'Admin access required.'}, status=403)
+    from rfq.models import MarginApprovalRequest
+    req_obj = get_object_or_404(MarginApprovalRequest, pk=req_id)
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except Exception:
+        payload = {}
+    decision = str(payload.get('decision') or '').strip().upper()
+    remarks = str(payload.get('remarks') or '').strip()
+    if decision not in ('APPROVED', 'DENIED'):
+        return JsonResponse({'success': False, 'error': 'Invalid decision.'}, status=400)
+    if decision == 'DENIED' and not remarks:
+        return JsonResponse({'success': False, 'error': 'Remarks are required when denying.'}, status=400)
+
+    req_obj.status = decision
+    req_obj.remarks = remarks
+    req_obj.decided_by = request.user
+    req_obj.decided_by_username = request.user.username
+    req_obj.decided_at = timezone.now()
+    req_obj.save(update_fields=['status', 'remarks', 'decided_by', 'decided_by_username', 'decided_at'])
+    return JsonResponse({'success': True, 'status': decision})

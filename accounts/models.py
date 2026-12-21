@@ -95,6 +95,7 @@ class UserDetail(models.Model):
     user_number = models.CharField(max_length=100, blank=True, null=True, verbose_name="User Number")
     user_mail_id = models.CharField(max_length=255, blank=True, null=True, verbose_name="User Mail ID")
     user_designation = models.CharField(max_length=255, blank=True, null=True, verbose_name="User Designation")
+    margin = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name="Margin (%)")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -108,6 +109,7 @@ class UserDetail(models.Model):
 
 
 class EmailConfiguration(models.Model):
+    config_type = models.CharField(max_length=20, default='PRIMARY', verbose_name="Configuration Type")
     smtp_host = models.CharField(max_length=255, default='mail.mesinstruments.co.in', verbose_name="SMTP Host")
     smtp_port = models.IntegerField(default=465, verbose_name="SMTP Port")
     email_user = models.CharField(max_length=255, default='info@mesinstruments.co.in', verbose_name="Email Address / Username")

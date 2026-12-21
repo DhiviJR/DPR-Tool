@@ -10,9 +10,11 @@
         <p class="dpr-page-subtitle mb-0">Track RFQ mail enquiries and customer enquiry details</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
+        {% if request.user.role != 'PURCHASE' %}
         <button type="button" class="btn btn-success btn-sm" id="openAddRfqModal" data-bs-toggle="modal" data-bs-target="#addRfqModal">
             <i class="bi bi-plus-lg me-1"></i>Add new RFQ
         </button>
+        {% endif %}
         <a href="javascript:history.back()" class="btn btn-outline-secondary dpr-back-btn btn-sm">
             <i class="bi bi-arrow-left me-1"></i>Back
         </a>
@@ -215,6 +217,11 @@
                                     <div id="rfqUserMultiOptions" class="d-flex flex-column gap-1">
                                         <div class="text-muted small px-2 py-1">Please select a customer first</div>
                                     </div>
+                                    <div class="border-top mt-1 pt-1">
+                                        <a href="{% url 'user_details' %}" target="_blank" rel="noopener" class="d-block px-2 py-1 text-primary fw-semibold text-decoration-none small">
+                                            <i class="bi bi-plus-circle me-1"></i>Add New User
+                                        </a>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -253,7 +260,7 @@
                                             <th style="width: 55px;">S.no</th>
                                             <th style="width: 320px;">Product</th>
                                             <th style="width: 160px;">Product Type</th>
-                                            <th style="width: 125px;">Price Known?</th>
+                                            <th style="width: 125px;">Price Type</th>
                                             <th style="width: 160px;">Qty</th>
                                             <th style="width: 220px;">Rate Per Unit</th>
                                             <th style="width: 130px;">Value</th>
@@ -287,9 +294,15 @@
                                                 </select>
                                             </td>
                                             <td>
-                                                <select name="price_known[]" class="form-select rfq-price-known">
+                                                <select name="price_known[]" class="form-select rfq-price-known" required>
+                                                    <option value="" selected>Select</option>
+                                                    <option value="yes">Known</option>
+                                                    <option value="no">Unknown</option>
+                                                    <option value="project">Project</option>
+                                                </select>
+                                                <select class="form-select form-select-sm mt-1 rfq-project-price-mode d-none">
                                                     <option value="yes" selected>Known</option>
-                                                    <option value="no">Not Known</option>
+                                                    <option value="no">Unknown</option>
                                                 </select>
                                             </td>
                                             <td>
@@ -322,17 +335,26 @@
                                     </tbody>
                                 </table>
                             </div>
+                            {% if request.user.role != 'PURCHASE' %}
                             <button type="button" class="btn btn-outline-primary btn-sm" id="addRfqProductRow">
                                 <i class="bi bi-plus-lg me-1"></i>Add Product
                             </button>
+                            {% endif %}
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
+                    <input type="hidden" name="request_for_price" id="rfqRequestForPriceInput" value="0">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    {% if request.user.role == 'PURCHASE' %}
                     <button type="button" class="btn btn-outline-primary me-1 d-none" id="rfqDraftEmailBtn">
                         <i class="bi bi-envelope-paper me-1"></i>Draft Email for Supplier price inquiry
                     </button>
+                    {% else %}
+                    <button type="button" class="btn btn-warning text-dark fw-semibold me-1 d-none" id="rfqDraftEmailBtn" data-request-for-price="1" onclick="document.getElementById('rfqRequestForPriceInput').value='1'; document.getElementById('addRfqForm')?.requestSubmit();">
+                        <i class="bi bi-send me-1"></i>Request for Price
+                    </button>
+                    {% endif %}
                     <button type="submit" class="btn btn-success" id="rfqSubmitBtn">
                         <i class="bi bi-plus-lg me-1"></i>Add RFQ
                     </button>
@@ -496,33 +518,45 @@
     }
 </style>
 
-<ul class="rfq-status-tabs">
-    <li>
-        <a class="nav-link {% if not status_filter or status_filter == 'all' %}active{% endif %}" href="?status=all">
-            All RFQs <span class="badge {% if not status_filter or status_filter == 'all' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.all }}</span>
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+        <div class="d-flex align-items-center gap-2">
+            <label for="rfqStatusDropdown" class="fw-semibold text-muted small mb-0 text-uppercase">Status:</label>
+            <select id="rfqStatusDropdown" class="form-select form-select-sm" style="width: auto; min-width: 210px;"
+                    onchange="window.location.href='?status=' + encodeURIComponent(this.value) + '&sub_category={{ sub_category_filter|default:'ALL'|escapejs }}&tab={{ tab_filter|default:'all'|escapejs }}'">
+                <option value="all" {% if not status_filter or status_filter == 'all' %}selected{% endif %}>All RFQs ({{ tab_counts.all }})</option>
+                <option value="today" {% if status_filter == 'today' %}selected{% endif %}>Today ({{ tab_counts.today }})</option>
+                <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Quote Pending ({{ tab_counts.pending }})</option>
+                <option value="confirmed" {% if status_filter == 'confirmed' %}selected{% endif %}>Quote Submitted ({{ tab_counts.confirmed }})</option>
+                <option value="overdue" {% if status_filter == 'overdue' %}selected{% endif %}>Overdue ({{ tab_counts.overdue }})</option>
+            </select>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <label for="rfqSubCategoryDropdown" class="fw-semibold text-muted small mb-0 text-uppercase">Sub Category:</label>
+            <select id="rfqSubCategoryDropdown" class="form-select form-select-sm" style="width: auto; min-width: 170px;"
+                    onchange="window.location.href='?status={{ status_filter|default:'all'|escapejs }}&sub_category=' + encodeURIComponent(this.value) + '&tab={{ tab_filter|default:'all'|escapejs }}'">
+                <option value="ALL" {% if not sub_category_filter or sub_category_filter == 'ALL' %}selected{% endif %}>All</option>
+                <option value="STANDARD" {% if sub_category_filter == 'STANDARD' %}selected{% endif %}>Standard</option>
+                <option value="NON_STANDARD" {% if sub_category_filter == 'NON_STANDARD' %}selected{% endif %}>Non Standard</option>
+                <option value="PROJECT_PROPOSAL" {% if sub_category_filter == 'PROJECT_PROPOSAL' %}selected{% endif %}>Project Proposal</option>
+            </select>
+        </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <a href="?status={{ status_filter|default:'all'|urlencode }}&sub_category={{ sub_category_filter|default:'ALL'|urlencode }}&tab=all"
+           class="btn btn-sm rounded-pill px-3 {% if not tab_filter or tab_filter == 'all' %}btn-primary text-white{% else %}btn-outline-primary{% endif %}">
+            All <span class="badge ms-1 {% if not tab_filter or tab_filter == 'all' %}bg-light text-primary{% else %}bg-primary text-white{% endif %}">{{ priority_tab_counts.all }}</span>
         </a>
-    </li>
-    <li>
-        <a class="nav-link {% if status_filter == 'today' %}active{% endif %}" href="?status=today">
-            Today <span class="badge {% if status_filter == 'today' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.today }}</span>
+        <a href="?status={{ status_filter|default:'all'|urlencode }}&sub_category={{ sub_category_filter|default:'ALL'|urlencode }}&tab=priority"
+           class="btn btn-sm rounded-pill px-3 {% if tab_filter == 'priority' %}btn-primary text-white{% else %}btn-outline-primary{% endif %}">
+            Priority <span class="badge ms-1 {% if tab_filter == 'priority' %}bg-light text-primary{% else %}bg-primary text-white{% endif %}">{{ priority_tab_counts.priority }}</span>
         </a>
-    </li>
-    <li>
-        <a class="nav-link {% if status_filter == 'pending' %}active{% endif %}" href="?status=pending">
-            Quote Pending <span class="badge {% if status_filter == 'pending' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.pending }}</span>
+        <a href="?status={{ status_filter|default:'all'|urlencode }}&sub_category={{ sub_category_filter|default:'ALL'|urlencode }}&tab=focus"
+           class="btn btn-sm rounded-pill px-3 {% if tab_filter == 'focus' %}btn-danger text-white{% else %}btn-outline-danger{% endif %}">
+            Focus <span class="badge ms-1 {% if tab_filter == 'focus' %}bg-light text-danger{% else %}bg-danger text-white{% endif %}">{{ priority_tab_counts.focus }}</span>
         </a>
-    </li>
-    <li>
-        <a class="nav-link {% if status_filter == 'confirmed' %}active{% endif %}" href="?status=confirmed">
-            Quote Submitted <span class="badge {% if status_filter == 'confirmed' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.confirmed }}</span>
-        </a>
-    </li>
-    <li>
-        <a class="nav-link {% if status_filter == 'overdue' %}active{% endif %}" href="?status=overdue">
-            Overdue <span class="badge {% if status_filter == 'overdue' %}bg-light text-dark{% else %}bg-secondary text-white{% endif %}">{{ tab_counts.overdue }}</span>
-        </a>
-    </li>
-</ul>
+    </div>
+</div>
 
 <div class="dpr-card dpr-table-card">
     <div class="dpr-table-toolbar">
@@ -565,7 +599,7 @@
                 </thead>
                 <tbody>
                     {% for rfq in rfqs %}
-                    <tr data-rfq-id="{{ rfq.id }}" data-rfq-prepared="{% if rfq.quotation_prepared or rfq.quotations.exists %}true{% else %}false{% endif %}" data-order-placed="{% if rfq.is_order_placed %}true{% else %}false{% endif %}" class="{{ rfq.row_class }}">
+                    <tr data-rfq-id="{{ rfq.id }}" data-rfq-prepared="{% if rfq.quotation_prepared or rfq.quotations.exists %}true{% else %}false{% endif %}" data-order-placed="{% if rfq.is_order_placed %}true{% else %}false{% endif %}" class="{% if request.user.role == 'PURCHASE' and rfq.price_sent_by_purchase and not rfq.price_request_to_purchase %}table-success{% else %}{{ rfq.row_class }}{% endif %}">
                         <td data-sort-value="{{ forloop.counter }}">{{ forloop.counter }}</td>
                         <td data-sort-value="{{ rfq.rfq_no|lower }}" class="text-nowrap">
                             <span class="fw-semibold">{{ rfq.rfq_no }}</span>
@@ -593,17 +627,41 @@
                         </td>
                         <td data-sort-value="{{ rfq.enquiry_details|lower }}">
                             {{ rfq.enquiry_details }}
+                            {% if rfq.quotation_sub_category %}
+                            <div class="mt-1 d-flex align-items-center gap-1 flex-wrap">
+                                {% if rfq.quotation_sub_category == 'STANDARD' %}
+                                <span class="badge bg-primary text-white" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">Standard</span>
+                                {% elif rfq.quotation_sub_category == 'NON_STANDARD' %}
+                                <span class="badge bg-warning text-dark" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">Non Standard</span>
+                                {% elif rfq.quotation_sub_category == 'PROJECT_PROPOSAL' %}
+                                <span class="badge text-white" style="background-color: #6f42c1; font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">Project Proposal</span>
+                                {% else %}
+                                <span class="badge bg-secondary text-white" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">{{ rfq.quotation_sub_category }}</span>
+                                {% endif %}
+                                {% if rfq.sub_category_days_remaining is not None %}
+                                    {% if rfq.sub_category_days_remaining > 0 %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">{{ rfq.sub_category_days_remaining }}d left</span>
+                                    {% elif rfq.sub_category_days_remaining == 0 %}
+                                    <span class="badge bg-warning-subtle text-dark border border-warning" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">Due today</span>
+                                    {% else %}
+                                    <span class="badge bg-danger text-white" style="font-size: 0.65rem; font-weight: 600; padding: 2px 6px;">Overdue</span>
+                                    {% endif %}
+                                {% endif %}
+                            </div>
+                            {% endif %}
                         </td>
                         <td data-sort-value="{% for product in rfq.products.all %}{{ product.product_name|lower }} {% endfor %}">
                             {% for product in rfq.products.all %}
                             <div class="form-check small mb-1">
                                 <!-- Quotation Product Checkbox: Disabled if price is not finalized. -->
+                                {% if request.user.role != 'PURCHASE' %}
                                 <input class="form-check-input rfq-quotation-product"
                                        type="checkbox"
                                        value="{{ product.id }}"
                                        data-prepared="{{ product.quotation_prepared|yesno:'true,false' }}"
                                        id="rfq-product-{{ product.id }}"
                                        {% if not product.price_known or product.value == 0 %}disabled{% endif %}>
+                                {% endif %}
                                 <label class="form-check-label" for="rfq-product-{{ product.id }}">
                                     <span class="fw-semibold">{{ forloop.counter }}. {{ product.display_name }}</span>
                                     <span class="text-muted">
@@ -642,6 +700,7 @@
                                      <span class="fw-semibold">Supplier Prices:</span>
                                      {% for supplier_price in product.supplier_prices.all %}
                                      <div class="form-check ms-2">
+                                         {% if request.user.role != 'PURCHASE' %}
                                          <input class="form-check-input rfq-quotation-supplier-price"
                                                 type="radio"
                                                 name="rfq-supplier-price-product-{{ product.id }}"
@@ -649,6 +708,7 @@
                                                 data-product-id="{{ product.id }}"
                                                 data-prepared="{% if supplier_price.id in rfq.prepared_supplier_price_ids_list %}true{% else %}false{% endif %}"
                                                 id="rfq-supplier-price-{{ supplier_price.id }}">
+                                         {% endif %}
                                          <label class="form-check-label" for="rfq-supplier-price-{{ supplier_price.id }}">
                                              {{ supplier_price.supplier.supplier_name }} - Price: {{ supplier_price.price }}, Value: {{ supplier_price.value }}
                                              {% if supplier_price.id in rfq.prepared_supplier_price_ids_list %}
@@ -737,7 +797,22 @@
                         </td>
                         <td data-sort-value="send email" class="text-nowrap" style="min-width: 190px;" {% if is_app_engineer and rfq.quotation_approval_status == 'PENDING' %}data-pending-approval-rfq-id="{{ rfq.id }}"{% endif %}>
                             <div class="d-flex flex-column align-items-center">
-                                {% if is_app_engineer %}
+                                {% if request.user.role == 'PURCHASE' %}
+                                <div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">
+                                    {% if rfq.price_sent_by_purchase and not rfq.price_request_to_purchase %}
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2 fw-semibold text-nowrap">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Price details sent
+                                    </span>
+                                    {% else %}
+                                    <form method="post" action="{% url 'send_price_to_engineer' rfq.id %}" class="d-inline">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-success btn-sm text-nowrap fw-semibold shadow-sm" {% if not rfq.has_any_supplier_price %}disabled title="Update supplier & price details first"{% endif %}>
+                                            <i class="bi bi-send me-1"></i>Send Price Details
+                                        </button>
+                                    </form>
+                                    {% endif %}
+                                </div>
+                                {% elif is_app_engineer %}
                                 <div class="d-flex align-items-center justify-content-center gap-2 flex-wrap">
                                     {% if rfq.has_sent_email %}
                                     <span class="badge bg-success"><i class="bi bi-check-circle me-1"></i>Completed</span>
@@ -763,14 +838,38 @@
                                             {% if not rfq.products.exists %}disabled{% endif %}>
                                         <i class="bi bi-arrow-repeat me-1"></i>Revise Quotation
                                     </button>
+                                    {% elif rfq.price_request_to_purchase %}
+                                    <span class="badge rounded-pill px-3 py-2 fw-semibold border shadow-sm text-nowrap rfq-price-waiting-badge"
+                                          data-rfq-id="{{ rfq.id }}"
+                                          style="background: #ffffff; color: #475569; border-color: #cbd5e1 !important; font-size: 0.78rem;">
+                                        <i class="bi bi-hourglass-split me-1 text-warning"></i>Waiting for Price Details
+                                    </span>
+                                    {% elif rfq.has_pending_margin_approval %}
+                                    <button type="button"
+                                            class="btn btn-outline-warning text-dark btn-sm text-nowrap fw-semibold rfq-margin-waiting-btn"
+                                            data-rfq-id="{{ rfq.id }}"
+                                            data-rfq-no="{{ rfq.rfq_no }}"
+                                            disabled>
+                                        <i class="bi bi-hourglass-split me-1"></i>Waiting for Approval
+                                    </button>
                                     {% elif not rfq.quotation_prepared %}
                                     <button type="button"
                                             class="btn btn-outline-primary btn-sm rfq-prepare-quotation-btn text-nowrap"
                                             data-rfq-id="{{ rfq.id }}"
                                             data-rfq-no="{{ rfq.rfq_no }}"
+                                            data-approved-profit="{{ rfq.approved_margin_profit|default:'' }}"
                                             {% if not rfq.products.exists %}disabled{% endif %}>
                                         <i class="bi bi-file-earmark-text me-1"></i>Prepare Quotation
                                     </button>
+                                    {% if rfq.has_approved_margin_approval %}
+                                    <div class="text-success fw-semibold mt-1" style="font-size: 0.68rem;">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Approved by Admin
+                                    </div>
+                                    {% elif rfq.denied_margin_remarks %}
+                                    <div class="text-danger fw-semibold mt-1" style="font-size: 0.68rem;">
+                                        <i class="bi bi-x-circle-fill me-1"></i>Denied: {{ rfq.denied_margin_remarks }}
+                                    </div>
+                                    {% endif %}
                                     {% endif %}
                                     {% if rfq.quotation_prepared and rfq.quotation_approval_status == 'NONE' %}
                                     <button type="button"
@@ -915,7 +1014,7 @@
                                     <select name="user_detail_id" id="docUserDetailSelect" class="form-select form-select-sm d-none" style="max-width: 260px; font-size: 0.8rem;">
                                         <option value="">-- Select User (Mandatory) --</option>
                                         {% for u in user_details_list %}
-                                        <option value="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-number="{{ u.user_number|default:'' }}" data-email="{{ u.user_mail_id|default:'' }}">
+                                        <option value="{{ u.id }}" data-name="{{ u.user_name }}" data-designation="{{ u.user_designation|default:'' }}" data-number="{{ u.user_number|default:'' }}" data-email="{{ u.user_mail_id|default:'' }}" data-margin="{{ u.margin|default:'' }}">
                                             {{ u.user_name }}{% if u.user_designation %} ({{ u.user_designation }}){% endif %}
                                         </option>
                                         {% endfor %}
@@ -1797,7 +1896,7 @@ document.getElementById('previewQuotationAttachmentBtn')?.addEventListener('clic
     window.open(`/rfq/${rfqId}/quotation/download/${qs ? '?' + qs : ''}`, '_blank');
 });
 
-document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click', function () {
+document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click', async function () {
     const form = document.getElementById('prepareQuotationForm');
     if (!form) return;
     const rfqId = form.dataset.rfqId;
@@ -1839,6 +1938,9 @@ document.getElementById('downloadQuotationPdfModalBtn')?.addEventListener('click
             return;
         }
     }
+
+    const marginCheckOk = await checkAndHandleMarginApproval(rfqId, rows);
+    if (!marginCheckOk) return;
 
     const btn = this;
     const originalText = btn.innerHTML;
@@ -2005,8 +2107,10 @@ function addPrepareQuotationRow(product, rate, supplierValue, supplierPriceId = 
     const quantity = parseFloat(product.quantity) || 1;
     const baseRate = parseFloat(rate) || 0;
     const baseValue = parseFloat(supplierValue) || (quantity * baseRate);
-    const initialMesRate = baseRate > 0 ? baseRate.toFixed(2) : '0.00';
-    const initialMesValue = baseValue > 0 ? baseValue.toFixed(2) : '0.00';
+    const defaultMargin = getSelectedUserMargin();
+    const initialProfitVal = (defaultMargin !== null && !isNaN(defaultMargin)) ? defaultMargin : '';
+    const initialMesRate = (initialProfitVal !== '' && baseRate > 0) ? (baseRate * (1 + initialProfitVal / 100)).toFixed(2) : (baseRate > 0 ? baseRate.toFixed(2) : '0.00');
+    const initialMesValue = (initialProfitVal !== '' && baseRate > 0) ? (parseFloat(initialMesRate) * quantity).toFixed(2) : (baseValue > 0 ? baseValue.toFixed(2) : '0.00');
     const unitStr = product.unit || "No's";
 
     let specSummary = '';
@@ -2042,7 +2146,7 @@ function addPrepareQuotationRow(product, rate, supplierValue, supplierPriceId = 
         <td class="align-top">
             <div class="d-flex align-items-center gap-1 mb-1">
                 <span class="small text-muted" style="font-size:0.72rem;">Profit % <span class="text-danger">*</span>:</span>
-                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="" placeholder="0%" style="width: 70px; font-size:0.78rem;" required>
+                <input type="number" step="0.01" class="form-control form-control-sm prepare-quote-mes-profit py-0 px-1 text-center" name="mes_profit_percentages" value="${initialProfitVal}" placeholder="0%" style="width: 70px; font-size:0.78rem;" required>
             </div>
             <div class="d-flex align-items-center gap-1">
                 <span class="small fw-semibold" style="font-size:0.72rem;">Rate (₹):</span>
@@ -2074,6 +2178,16 @@ document.addEventListener('click', function (e) {
     const rfqId = Number(prepareButton.dataset.rfqId);
     const rfq = rfqData.find(item => item.id === rfqId);
     if (!row || !rfq) return;
+
+    const approvedProfit = (prepareButton.dataset.approvedProfit || '').trim();
+    if (approvedProfit) {
+        setTimeout(() => {
+            document.querySelectorAll('#prepareQuotationTable .prepare-quote-mes-profit').forEach(inp => {
+                inp.value = approvedProfit;
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }, 50);
+    }
 
     let selectedItems = getSelectedQuotationItems(row);
     if (!selectedItems.productIds.length) {
@@ -2496,7 +2610,7 @@ function getDynamicQuotationNumber(rfq, isRevision = false) {
 
 const prepareQuoteFormEl = document.getElementById('prepareQuotationForm');
 if (prepareQuoteFormEl) {
-    prepareQuoteFormEl.addEventListener('submit', function (e) {
+    prepareQuoteFormEl.addEventListener('submit', async function (e) {
         e.preventDefault();
         if (typeof hideLoading === 'function') {
             hideLoading();
@@ -2543,6 +2657,9 @@ if (prepareQuoteFormEl) {
                 return;
             }
         }
+
+        const marginCheckOk = await checkAndHandleMarginApproval(rfqId, rows);
+        if (!marginCheckOk) return;
 
         const productIds = [];
         const supplierPriceIds = [];
@@ -3156,6 +3273,226 @@ function openEditQuotationModal(mode, targetRfqId = null) {
     bootstrap.Modal.getOrCreateInstance(document.getElementById('prepareQuotationModal')).show();
 }
 
+function getSelectedUserMargin() {
+    const sel = document.getElementById('docUserDetailSelect');
+    if (!sel || sel.selectedIndex < 0) return null;
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt || !opt.dataset || !opt.dataset.margin) return null;
+    const val = parseFloat(opt.dataset.margin);
+    return isNaN(val) ? null : val;
+}
+
+function getMinAllowedProfit(margin) {
+    if (margin === 65) return 52.5;
+    if (margin === 75) return 62.5;
+    return null;
+}
+
+const IS_ADMIN_USER = {% if request.user.is_superuser or request.user.role == 'ADMIN' %}true{% else %}false{% endif %};
+
+function showMarginApprovalConfirmModal(lowestProfit, minAllowed, margin) {
+    return new Promise((resolve) => {
+        let modalEl = document.getElementById('marginApprovalConfirmModal');
+        if (!modalEl) {
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = `
+                <div class="modal fade" id="marginApprovalConfirmModal" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-dialog-centered">
+                        <div class="modal-content border-0 shadow">
+                            <div class="modal-header bg-warning-subtle border-bottom">
+                                <h6 class="modal-title fw-bold text-dark mb-0">
+                                    <i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Margin Approval Required
+                                </h6>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                            </div>
+                            <div class="modal-body py-3">
+                                <p class="mb-2 small" id="marginApprovalConfirmMsg"></p>
+                                <p class="mb-0 small text-muted">Do you want to send an approval request to Admin?</p>
+                            </div>
+                            <div class="modal-footer border-top py-2">
+                                <button type="button" class="btn btn-sm btn-secondary" id="marginApprovalCancelBtn" data-bs-dismiss="modal">Cancel</button>
+                                <button type="button" class="btn btn-sm btn-primary" id="marginApprovalSendBtn">
+                                    <i class="bi bi-send me-1"></i>Send Approval Request
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(wrapper.firstElementChild);
+            modalEl = document.getElementById('marginApprovalConfirmModal');
+        }
+        const msgEl = document.getElementById('marginApprovalConfirmMsg');
+        if (msgEl) {
+            msgEl.innerHTML = `Profit % (<strong>${lowestProfit}%</strong>) is lower than the minimum allowed (<strong>${minAllowed}%</strong>) for <strong>${margin}%</strong> margin.`;
+        }
+        const sendBtn = document.getElementById('marginApprovalSendBtn');
+        const bsModal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        let resolved = false;
+        const onSend = () => {
+            if (resolved) return;
+            resolved = true;
+            bsModal.hide();
+            resolve(true);
+        };
+        const onHidden = () => {
+            sendBtn?.removeEventListener('click', onSend);
+            modalEl.removeEventListener('hidden.bs.modal', onHidden);
+            if (!resolved) {
+                resolved = true;
+                resolve(false);
+            }
+        };
+        sendBtn?.addEventListener('click', onSend);
+        modalEl.addEventListener('hidden.bs.modal', onHidden);
+        bsModal.show();
+    });
+}
+
+async function checkAndHandleMarginApproval(rfqId, rows) {
+    if (IS_ADMIN_USER) return true;
+    const margin = getSelectedUserMargin();
+    const minAllowed = getMinAllowedProfit(margin);
+    if (minAllowed === null) return true;
+
+    let lowestProfit = null;
+    const detailsList = [];
+    rows.forEach((r, idx) => {
+        const profitEl = r.querySelector('.prepare-quote-mes-profit');
+        const profitVal = parseFloat(profitEl?.value);
+        if (!isNaN(profitVal) && profitVal < minAllowed) {
+            if (lowestProfit === null || profitVal < lowestProfit) {
+                lowestProfit = profitVal;
+            }
+            const desc = r.querySelector('.prepare-quote-desc')?.value || r.querySelector('td:nth-child(3)')?.textContent?.trim() || `Item ${idx + 1}`;
+            detailsList.push(`${desc.slice(0, 60)}: ${profitVal}%`);
+        }
+    });
+
+    if (lowestProfit === null) return true;
+
+    const approvedProfitAttr = document.querySelector(`tr[data-rfq-id="${rfqId}"] .rfq-prepare-quotation-btn`)?.dataset.approvedProfit || '';
+    const approvedProfitVal = parseFloat(approvedProfitAttr);
+    if (!isNaN(approvedProfitVal) && lowestProfit >= approvedProfitVal) {
+        return true;
+    }
+
+    const sel = document.getElementById('docUserDetailSelect');
+    const selectedOpt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    const userDetailName = selectedOpt ? (selectedOpt.dataset.name || selectedOpt.textContent.trim()) : '';
+
+    const confirmed = await showMarginApprovalConfirmModal(lowestProfit, minAllowed, margin);
+    if (!confirmed) {
+        return false;
+    }
+
+    const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+    try {
+        const resp = await fetch(`/rfq/${rfqId}/margin-approval-request/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken,
+            },
+            body: JSON.stringify({
+                user_detail_name: userDetailName,
+                user_margin: margin,
+                min_allowed_profit: minAllowed,
+                requested_profit: lowestProfit,
+                details: detailsList.join(' | '),
+            }),
+        });
+        const data = await resp.json();
+        if (data.success && data.already_approved) {
+            return true;
+        }
+        if (data.success) {
+            if (typeof quotationDraftStorage === 'function' && typeof QUOTATION_DRAFT_KEY !== 'undefined') {
+                try { quotationDraftStorage()?.removeItem(QUOTATION_DRAFT_KEY); } catch (e) {}
+            }
+            const prepModalEl = document.getElementById('prepareQuotationModal');
+            if (prepModalEl) {
+                bootstrap.Modal.getInstance(prepModalEl)?.hide();
+            }
+            const rfqRow = document.querySelector(`tr[data-rfq-id="${rfqId}"]`);
+            if (rfqRow) {
+                const prepBtn = rfqRow.querySelector('.rfq-prepare-quotation-btn');
+                if (prepBtn) {
+                    prepBtn.disabled = true;
+                    prepBtn.className = 'btn btn-sm btn-outline-warning text-dark fw-semibold rfq-margin-waiting-btn';
+                    prepBtn.dataset.rfqId = rfqId;
+                    prepBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>Waiting for Approval';
+                }
+            }
+            if (typeof showToast === 'function') {
+                showToast(data.message || 'Margin discount approval request sent to Admin.', 'info');
+            }
+        } else {
+            if (typeof showToast === 'function') {
+                showToast(data.error || 'Failed to send margin approval request to Admin.', 'danger');
+            }
+        }
+        return false;
+    } catch (err) {
+        if (typeof showToast === 'function') {
+            showToast('Failed to send margin approval request to Admin.', 'danger');
+        }
+        return false;
+    }
+}
+
+setInterval(async function () {
+    const waitingBtns = document.querySelectorAll('.rfq-margin-waiting-btn');
+    if (!waitingBtns.length) return;
+    const ids = Array.from(waitingBtns).map(b => b.dataset.rfqId).filter(Boolean);
+    if (!ids.length) return;
+    try {
+        const resp = await fetch(`/rfq/margin-approval-status/?rfq_ids=${encodeURIComponent(ids.join(','))}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const statuses = data.statuses || {};
+        waitingBtns.forEach(btn => {
+            const rfqId = btn.dataset.rfqId;
+            const st = statuses[String(rfqId)];
+            if (st === 'APPROVED' || st === 'DENIED') {
+                btn.disabled = false;
+                btn.className = 'btn btn-outline-primary btn-sm rfq-prepare-quotation-btn text-nowrap';
+                btn.innerHTML = '<i class="bi bi-file-earmark-text me-1"></i>Prepare Quotation';
+                if (st === 'APPROVED') {
+                    const badge = document.createElement('div');
+                    badge.className = 'text-success fw-semibold mt-1';
+                    badge.style.fontSize = '0.68rem';
+                    badge.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i>Approved by Admin';
+                    btn.insertAdjacentElement('afterend', badge);
+                } else if (st === 'DENIED') {
+                    const rem = (data.remarks && data.remarks[String(rfqId)]) ? data.remarks[String(rfqId)] : 'Denied by Admin';
+                    const badge = document.createElement('div');
+                    badge.className = 'text-danger fw-semibold mt-1';
+                    badge.style.fontSize = '0.68rem';
+                    badge.innerHTML = `<i class="bi bi-x-circle-fill me-1"></i>Denied: ${rem}`;
+                    btn.insertAdjacentElement('afterend', badge);
+                }
+            }
+        });
+    } catch (e) {}
+}, 4000);
+
+setInterval(async function () {
+    const waitingBadges = document.querySelectorAll('.rfq-price-waiting-badge');
+    if (!waitingBadges.length) return;
+    const ids = Array.from(waitingBadges).map(b => b.dataset.rfqId).filter(Boolean);
+    if (!ids.length) return;
+    try {
+        const resp = await fetch(`/rfq/price-request-status/?rfq_ids=${encodeURIComponent(ids.join(','))}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const pendingSet = new Set((data.pending_ids || []).map(String));
+        if (ids.some(id => !pendingSet.has(String(id)))) {
+            window.location.reload();
+        }
+    } catch (e) {}
+}, 4000);
+
 document.getElementById('docUserDetailSelect')?.addEventListener('change', function() {
     if (this.value === '__add_new_user__') {
         const returnUrl = encodeURIComponent(window.location.pathname + window.location.search);
@@ -3170,6 +3507,14 @@ document.getElementById('docUserDetailSelect')?.addEventListener('change', funct
         const emailEl = document.getElementById('docCustomerEmail');
         if (phoneEl && phone) phoneEl.textContent = phone;
         if (emailEl && email) emailEl.textContent = email;
+
+        const margin = getSelectedUserMargin();
+        if (margin !== null) {
+            document.querySelectorAll('#prepareQuotationTable tbody .prepare-quote-mes-profit').forEach(inp => {
+                inp.value = margin;
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+        }
     }
 });
 
@@ -3253,7 +3598,7 @@ function getBlankRfqProduct() {
     return {
         product_name: '',
         product_type: '',
-        price_known: true,
+        price_known: '',
         supplier_id: '',
         supplier_ids: [],
         supplier_prices: [],
@@ -3474,7 +3819,9 @@ function hasSupplierPriceRows(row) {
 }
 
 function syncRfqPriceMode(row) {
-    const priceKnown = row.querySelector('.rfq-price-known')?.value !== 'no';
+    const pkVal = row.querySelector('.rfq-price-known')?.value || '';
+    const projVal = row.querySelector('.rfq-project-price-mode')?.value || 'yes';
+    const priceKnown = pkVal === 'project' ? (projVal !== 'no') : (pkVal !== 'no');
     const hasPriceDetails = hasSupplierPriceRows(row);
     const rateInput = row.querySelector('.rfq-rate');
     const supplierSelect = row.querySelector('.rfq-supplier');
@@ -3542,7 +3889,7 @@ function syncRfqPriceMode(row) {
 
 function buildRfqProductRow(product = getBlankRfqProduct()) {
     const row = document.createElement('tr');
-    const priceKnownValue = product.price_known === false ? 'no' : 'yes';
+    const priceKnownValue = product.price_known === false ? 'no' : (product.price_known === true ? 'yes' : (product.price_known || ''));
     const selectedSuppliers = product.supplier_ids && product.supplier_ids.length
         ? product.supplier_ids
         : (product.supplier_id ? [product.supplier_id] : []);
@@ -3575,9 +3922,15 @@ function buildRfqProductRow(product = getBlankRfqProduct()) {
             </select>
         </td>
         <td>
-            <select name="price_known[]" class="form-select rfq-price-known">
+            <select name="price_known[]" class="form-select rfq-price-known" required>
+                <option value="" ${!priceKnownValue ? 'selected' : ''}>Select</option>
                 <option value="yes" ${priceKnownValue === 'yes' ? 'selected' : ''}>Known</option>
-                <option value="no" ${priceKnownValue === 'no' ? 'selected' : ''}>Not Known</option>
+                <option value="no" ${priceKnownValue === 'no' ? 'selected' : ''}>Unknown</option>
+                <option value="project" ${priceKnownValue === 'project' ? 'selected' : ''}>Project</option>
+            </select>
+            <select class="form-select form-select-sm mt-1 rfq-project-price-mode ${priceKnownValue === 'project' ? '' : 'd-none'}">
+                <option value="yes" selected>Known</option>
+                <option value="no">Unknown</option>
             </select>
         </td>
         <td>
@@ -3793,6 +4146,9 @@ function restoreRfqDraft(draft) {
 function resetRfqForm() {
     const form = document.getElementById('addRfqForm');
     form.reset();
+    form.querySelectorAll('select.dpr-select-native').forEach(sel => {
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     document.getElementById('rfqFormAction').value = 'add';
     document.getElementById('rfqFormId').value = '';
     document.getElementById('rfqFormTitle').textContent = 'Add RFQ';
@@ -3823,7 +4179,7 @@ function resetRfqForm() {
 }
 
 const allMasterUsers = [
-    {% for u in user_details_list %}
+    {% for u in unlinked_user_details_list %}
     {
         id: "{{ u.id }}",
         name: "{{ u.user_name|escapejs }}",
@@ -4011,6 +4367,7 @@ function filterRfqCustomersByRegion() {
         && selectedOption.dataset.region !== region
     ) {
         customerDropdown.value = '';
+        customerDropdown.dispatchEvent(new Event('change', { bubbles: true }));
         syncRfqCustomerAddress();
     }
 }
@@ -4022,9 +4379,17 @@ function populateRfqForm(rfq) {
     document.getElementById('rfqFormTitle').textContent = 'Edit RFQ';
     document.getElementById('rfqNoDisplay').value = rfq.rfq_no || '';
     document.getElementById('rfqMailDate').value = rfq.mail_date || '';
-    document.getElementById('rfqRegion').value = rfq.customer_region || '';
+    const regSel = document.getElementById('rfqRegion');
+    if (regSel) {
+        regSel.value = rfq.customer_region || '';
+        regSel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     filterRfqCustomersByRegion();
-    document.getElementById('rfqCustomer').value = rfq.customer_id || '';
+    const custSel = document.getElementById('rfqCustomer');
+    if (custSel) {
+        custSel.value = rfq.customer_id || '';
+        custSel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     syncRfqCustomerAddress();
     const userText = rfq.customer_users || rfq.customer_contact_person;
     if (userText) {
@@ -4188,9 +4553,16 @@ document.addEventListener('mousedown', function (e) {
 document.addEventListener('change', function (e) {
     if (e.target.id === 'draftModalSupplierSelect') {
         syncSupplierEmailToAddress();
-    } else if (e.target.classList.contains('rfq-price-known')) {
+    } else if (e.target.classList.contains('rfq-price-known') || e.target.classList.contains('rfq-project-price-mode')) {
         const row = e.target.closest('tr');
-        if (row) syncRfqPriceMode(row);
+        if (row) {
+            const pkSel = row.querySelector('.rfq-price-known');
+            const projSel = row.querySelector('.rfq-project-price-mode');
+            if (pkSel && projSel) {
+                projSel.classList.toggle('d-none', pkSel.value !== 'project');
+            }
+            syncRfqPriceMode(row);
+        }
         refreshSupplierEmailBody();
     } else if (e.target.classList.contains('rfq-supplier')) {
         syncSupplierEmailToAddress();
@@ -4452,6 +4824,7 @@ if (submitBtn) {
 const draftEmailBtn = document.getElementById('rfqDraftEmailBtn');
 if (draftEmailBtn) {
     draftEmailBtn.addEventListener('click', function () {
+        if (this.dataset.requestForPrice === '1') return;
         isSwitchingRfqModal = true;
         syncSupplierEmailToAddress();
         refreshSupplierEmailBody();
@@ -4491,6 +4864,7 @@ const sendFromDraftBtn = document.getElementById('rfqSendEmailFromDraftBtn');
 if (sendFromDraftBtn) {
     sendFromDraftBtn.addEventListener('click', function (e) {
         e.preventDefault();
+        if (typeof clearRfqModalState === 'function') clearRfqModalState();
 
         const form = document.getElementById('addRfqForm');
         if (!form) return;
@@ -4703,12 +5077,29 @@ if (rfqMainModalEl) {
         }
     });
 
+    function hasRfqProductDetails() {
+        const rows = document.querySelectorAll('#rfqProductTable tbody tr');
+        if (rows.length > 1) return true;
+        for (const row of rows) {
+            const name = (row.querySelector('.rfq-product-name')?.value || '').trim();
+            const type = (row.querySelector('.rfq-product-type')?.value || '').trim();
+            const qty = (row.querySelector('.rfq-qty')?.value || '').trim();
+            const rate = (row.querySelector('.rfq-rate')?.value || '').trim();
+            const specs = (row.querySelector('.rfq-specs-input')?.value || '').trim();
+            if (name || type || qty || rate || specs) return true;
+        }
+        return false;
+    }
+
     rfqMainModalEl.addEventListener('hidden.bs.modal', function () {
         if (isSwitchingRfqModal) {
             isSwitchingRfqModal = false;
             return;
         }
         clearRfqModalState();
+        if (!hasRfqProductDetails()) {
+            resetRfqForm();
+        }
     });
 }
 
@@ -5595,6 +5986,7 @@ function renderDynamicParamsFields(ptData, row) {
 }
 
 async function openProductParamsModal(row) {
+    if ({% if request.user.role == 'PURCHASE' %}true{% else %}false{% endif %}) return;
     activeParamRow = row;
     const typeSelect = row ? row.querySelector('[name="product_type[]"]') : null;
     const prodType = typeSelect ? typeSelect.value : '';
@@ -6045,7 +6437,7 @@ function restoreQuotationDraft() {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
-    setTimeout(restoreQuotationDraft, 300);
+    // Do not auto-open quotation modal on page load/refresh.
 
     const approvalModalEl = document.getElementById('sendForApprovalModal');
     const approvalForm = document.getElementById('sendForApprovalForm');

@@ -11,6 +11,22 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
     <link href="{% static 'css/dpr-theme.css' %}?v=15" rel="stylesheet">
+    {% if is_app_engineer %}
+    <style>
+        .dpr-navbar {
+            padding-top: 1.15rem;
+            padding-bottom: 1.15rem;
+            min-height: 76px;
+        }
+        .dpr-navbar .navbar-brand {
+            font-size: 1.35rem;
+        }
+        .dpr-navbar .dpr-nav-link {
+            font-size: 1.05rem;
+            padding: 0.65rem 1.25rem !important;
+        }
+    </style>
+    {% endif %}
     {% block extra_head %}{% endblock %}
 </head>
 <body class="dpr-app">
@@ -73,7 +89,7 @@
                     </ul>
                 </li>
                 {% endif %}
-                {% if can_view_masters or can_view_customer_details %}
+                {% if can_view_masters or can_view_customer_details or is_purchase %}
                 <li class="nav-item dropdown">
                     <a class="nav-link dropdown-toggle dpr-nav-link {% if request.resolver_match.url_name == 'customer_details' or request.resolver_match.url_name == 'region_details' or request.resolver_match.url_name == 'supplier_details' or request.resolver_match.url_name == 'user_details' or request.resolver_match.url_name == 'product_type_master' %}active{% endif %}"
                        href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">
@@ -84,8 +100,10 @@
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'customer_details' %}active{% endif %}" href="{% url 'customer_details' %}">Customer Details</a></li>
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'region_details' %}active{% endif %}" href="{% url 'region_details' %}">Region Details</a></li>
                         {% endif %}
-                        {% if can_view_masters or is_admin %}
+                        {% if can_view_masters or is_admin or is_purchase %}
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'supplier_details' %}active{% endif %}" href="{% url 'supplier_details' %}">Supplier Details</a></li>
+                        {% endif %}
+                        {% if can_view_masters or is_admin %}
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'user_details' %}active{% endif %}" href="{% url 'user_details' %}">User Details</a></li>
                         <li><a class="dropdown-item {% if request.resolver_match.url_name == 'product_type_master' %}active{% endif %}" href="{% url 'product_type_master' %}"><i class="bi bi-sliders me-2"></i>Product Type Master</a></li>
                         {% endif %}
@@ -103,6 +121,12 @@
                     <i class="bi bi-envelope-gear"></i>
                     <span>Email Settings</span>
                 </a>
+                {% endif %}
+                {% if is_purchase %}
+                <button type="button" class="btn btn-outline-light btn-sm shadow-sm position-relative d-inline-flex align-items-center" id="purchasePriceBellBtn" title="Price Requests">
+                    <i class="bi bi-bell-fill"></i>
+                    <span id="purchasePriceBellBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="display: none; font-size: 0.65rem;">0</span>
+                </button>
                 {% endif %}
                 <button type="button" class="btn btn-outline-light btn-sm shadow-sm d-inline-flex align-items-center gap-1" id="globalSyncMailBtn" title="Sync All Emails (RFQ, Reply Mail & Classified Emails)">
                     <i class="bi bi-arrow-repeat" id="globalSyncSpinner"></i>
@@ -549,7 +573,7 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="{% static 'js/dpr-searchable-select.js' %}?v=1"></script>
+<script src="{% static 'js/dpr-searchable-select.js' %}?v=2"></script>
 {% if user.is_authenticated and is_admin %}
 <!-- Global RFQ SLA Alert Big Popup Modal for Admin -->
 <div class="modal fade" id="adminRfqSlaModal" tabindex="-1" aria-labelledby="adminRfqSlaModalLabel" aria-hidden="true">
@@ -696,6 +720,131 @@ document.addEventListener('DOMContentLoaded', function() {
         document.addEventListener('DOMContentLoaded', initSlaAlerts);
     } else {
         initSlaAlerts();
+    }
+})();
+</script>
+{% endif %}
+{% if user.is_authenticated and is_admin %}
+<!-- Global Margin Discount Approval Modal for Admin -->
+<div class="modal fade" id="adminMarginApprovalModal" tabindex="-1" aria-labelledby="adminMarginApprovalModalLabel" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header py-2 px-3 text-white" style="background: linear-gradient(135deg,#7c2d12 0%,#b45309 100%);">
+                <h5 class="modal-title fs-6" id="adminMarginApprovalModalLabel">
+                    <i class="bi bi-percent me-2"></i>Margin Discount Approval Requests
+                </h5>
+                <button type="button" class="btn-close btn-close-white btn-sm" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3">
+                <p class="small text-muted mb-2">
+                    An engineer requested a profit percentage lower than the allowed minimum margin. Review the details below and Approve or Deny.
+                </p>
+                <div id="adminMarginApprovalList" class="d-flex flex-column gap-2"></div>
+            </div>
+            <div class="modal-footer py-2 px-3 bg-light">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function() {
+    var modalEl = document.getElementById('adminMarginApprovalModal');
+    var listEl = document.getElementById('adminMarginApprovalList');
+    if (!modalEl || !listEl) return;
+
+    function esc(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+    function getCsrf() {
+        var inp = document.querySelector('[name=csrfmiddlewaretoken]');
+        if (inp) return inp.value;
+        var m = document.cookie.match(/csrftoken=([^;]+)/);
+        return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    function loadPendingMarginApprovals() {
+        fetch('/rfq/pending-margin-approvals/')
+            .then(function(r) { return r.ok ? r.json() : { requests: [] }; })
+            .then(function(data) {
+                var reqs = data.requests || [];
+                if (!reqs.length) return;
+                listEl.innerHTML = '';
+                reqs.forEach(function(item) {
+                    var card = document.createElement('div');
+                    card.className = 'border rounded p-3 bg-white shadow-sm';
+                    card.innerHTML =
+                        '<div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">' +
+                            '<div>' +
+                                '<div class="fw-bold text-dark">' + esc(item.rfq_no) + (item.customer_name ? ' &mdash; ' + esc(item.customer_name) : '') + '</div>' +
+                                '<div class="small text-muted">User: <strong>' + esc(item.user_detail_name || '-') + '</strong> | Requested by: <strong>' + esc(item.requested_by) + '</strong> &middot; ' + esc(item.requested_at) + '</div>' +
+                            '</div>' +
+                            '<span class="badge bg-warning text-dark">Pending</span>' +
+                        '</div>' +
+                        '<div class="small mb-2">' +
+                            '<span class="me-3">User Margin: <strong>' + esc(item.user_margin) + '%</strong></span>' +
+                            '<span class="me-3">Min Allowed: <strong>' + esc(item.min_allowed_profit) + '%</strong></span>' +
+                            '<span class="text-danger fw-bold">Requested Profit: ' + esc(item.requested_profit) + '%</span>' +
+                        '</div>' +
+                        '<div class="d-flex gap-2 mb-2">' +
+                            '<a href="/rfq/?rfq_id=' + esc(item.rfq_id) + '" target="_blank" class="btn btn-primary btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>Open RFQ</a>' +
+                        '</div>' +
+                        (item.details ? '<div class="small text-secondary bg-light p-2 rounded mb-2">' + esc(item.details) + '</div>' : '') +
+                        '<div class="mb-2">' +
+                            '<input type="text" class="form-control form-control-sm margin-approval-remarks" placeholder="Remarks (required when denying)">' +
+                            '<div class="text-danger small mt-1 d-none margin-approval-err"></div>' +
+                        '</div>' +
+                        '<div class="d-flex justify-content-end gap-2">' +
+                            '<button type="button" class="btn btn-outline-danger btn-sm margin-deny-btn" data-id="' + item.id + '"><i class="bi bi-x-circle me-1"></i>Deny</button>' +
+                            '<button type="button" class="btn btn-success btn-sm margin-approve-btn" data-id="' + item.id + '"><i class="bi bi-check-circle me-1"></i>Approve</button>' +
+                        '</div>';
+                    listEl.appendChild(card);
+
+                    var remarksInp = card.querySelector('.margin-approval-remarks');
+                    var errEl = card.querySelector('.margin-approval-err');
+                    function decide(decision) {
+                        var remarks = (remarksInp.value || '').trim();
+                        if (decision === 'DENIED' && !remarks) {
+                            errEl.textContent = 'Please enter remarks before denying.';
+                            errEl.classList.remove('d-none');
+                            remarksInp.focus();
+                            return;
+                        }
+                        errEl.classList.add('d-none');
+                        fetch('/rfq/margin-approval/' + item.id + '/decide/', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
+                            body: JSON.stringify({ decision: decision, remarks: remarks })
+                        })
+                        .then(function(r) { return r.json(); })
+                        .then(function(res) {
+                            if (res.success) {
+                                card.remove();
+                                if (!listEl.children.length) {
+                                    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                                }
+                            } else {
+                                errEl.textContent = res.error || 'Action failed.';
+                                errEl.classList.remove('d-none');
+                            }
+                        });
+                    }
+                    card.querySelector('.margin-approve-btn').addEventListener('click', function() { decide('APPROVED'); });
+                    card.querySelector('.margin-deny-btn').addEventListener('click', function() { decide('DENIED'); });
+                });
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            })
+            .catch(function() {});
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() {
+            loadPendingMarginApprovals();
+            setInterval(loadPendingMarginApprovals, 15000);
+        });
+    } else {
+        loadPendingMarginApprovals();
+        setInterval(loadPendingMarginApprovals, 15000);
     }
 })();
 </script>
@@ -921,14 +1070,95 @@ document.addEventListener('DOMContentLoaded', function() {
             .catch(function () { /* transient network error - try again on the next poll */ });
     }
 
+    var isViewRfqPage = window.location.pathname === '/rfq/' && new URLSearchParams(window.location.search).has('rfq_id');
+
     document.addEventListener('DOMContentLoaded', function () {
-        fetchApprovals(true);
+        if (!isViewRfqPage) {
+            fetchApprovals(true);
+        }
     });
-    window.setInterval(function () { fetchApprovals(false); }, 4000);
+    window.setInterval(function () {
+        if (!isViewRfqPage) {
+            fetchApprovals(false);
+        }
+    }, 4000);
 })();
 </script>
 {% endif %}
 {% block extra_js %}{% endblock %}
+{% if is_purchase %}
+<div class="modal fade" id="purchasePriceRequestModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow rounded-4">
+            <div class="modal-header bg-warning text-dark border-0 py-3 px-4">
+                <h5 class="modal-title fs-6 fw-bold mb-0"><i class="bi bi-exclamation-triangle-fill me-2"></i>Price Requests from Application Engineer (<span id="purchasePriceModalCount">0</span>)</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0" id="purchasePriceModalBody" style="max-height: 400px; overflow-y: auto;"></div>
+            <div class="modal-footer border-top py-2 px-4 d-flex justify-content-between">
+                <a href="{% url 'rfq_details' %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-box-arrow-up-right me-1"></i>Open RFQ Page</a>
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function () {
+    const bellBtn = document.getElementById('purchasePriceBellBtn');
+    const badge = document.getElementById('purchasePriceBellBadge');
+    const modalEl = document.getElementById('purchasePriceRequestModal');
+    const countEl = document.getElementById('purchasePriceModalCount');
+    const bodyEl = document.getElementById('purchasePriceModalBody');
+    let lastShownIds = sessionStorage.getItem('purchase_price_last_ids') || '';
+
+    function renderAndShow(items, forceShow) {
+        if (badge) {
+            badge.textContent = String(items.length);
+            badge.style.display = items.length > 0 ? 'inline-block' : 'none';
+        }
+        if (countEl) countEl.textContent = String(items.length);
+        if (bodyEl) {
+            if (!items.length) {
+                bodyEl.innerHTML = '<div class="text-muted text-center py-3">No pending price requests.</div>';
+            } else {
+                bodyEl.innerHTML = items.map(it => `
+                    <div class="px-4 py-3 border-bottom d-flex justify-content-between align-items-center gap-2">
+                        <div>
+                            <a href="{% url 'rfq_details' %}" class="fw-bold text-primary text-decoration-none">${it.rfq_no}</a>
+                            <div class="small text-muted">${it.customer || ''}${it.mail_date ? ' • Mail Date: ' + it.mail_date : ''}${it.enquiry_details ? ' • ' + it.enquiry_details : ''}</div>
+                        </div>
+                        <span class="badge rounded-pill bg-danger-subtle text-danger fw-semibold px-2 py-1">Pending</span>
+                    </div>
+                `).join('');
+            }
+        }
+        const idsKey = items.map(i => i.id).join(',');
+        if (forceShow || (items.length > 0 && idsKey !== lastShownIds)) {
+            lastShownIds = idsKey;
+            sessionStorage.setItem('purchase_price_last_ids', idsKey);
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        }
+    }
+
+    async function pollPurchaseRequests(forceShow) {
+        try {
+            const resp = await fetch('/rfq/pending-purchase-prices/');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            renderAndShow(data.requests || [], forceShow);
+        } catch (e) {}
+    }
+
+    if (bellBtn) {
+        bellBtn.addEventListener('click', () => pollPurchaseRequests(true));
+    }
+    document.addEventListener('DOMContentLoaded', () => pollPurchaseRequests(false));
+    setInterval(() => pollPurchaseRequests(false), 5000);
+})();
+</script>
+{% endif %}
 </body>
 </html>
 

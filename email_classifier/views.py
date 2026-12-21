@@ -39,6 +39,12 @@ def dashboard(request):
 
     base_records = EmailRecord.objects.all()
 
+    if getattr(request.user, 'role', '') == 'PURCHASE':
+        base_records = base_records.filter(
+            Q(account_email__iexact='purchase@mesinstruments.co.in') |
+            Q(sender__icontains='purchase@mesinstruments.co.in')
+        )
+
     # Application Engineer only works on RFQ / PO mails. A mail that an admin
     # re-categorised to Quotation Request / Purchase Order (final_category) is
     # included even when the AI category was something else.
@@ -104,13 +110,13 @@ def dashboard(request):
             (Q(quotation_sub_category='PROJECT_PROPOSAL') & Q(received_at__lte=now - datetime.timedelta(days=10)))
         )
         qr_all_count = records.count()
-        qr_priority_count = records.filter(vendor_price_tag='PRIORITY').count()
-        qr_focus_count = records.filter(vendor_price_tag='FOCUS').count()
+        qr_priority_count = records.filter(received_at__gte=today_start).count()
+        qr_focus_count = records.filter(received_at__lt=today_start).count()
 
         if tab == 'priority':
-            records = records.filter(vendor_price_tag='PRIORITY')
+            records = records.filter(received_at__gte=today_start)
         elif tab == 'focus':
-            records = records.filter(vendor_price_tag='FOCUS')
+            records = records.filter(received_at__lt=today_start)
         else:
             tab = 'all'
     elif selected_category == 'CUSTOMER_ORDER':
@@ -126,10 +132,12 @@ def dashboard(request):
     vp_counts = {'all': 0, 'priority': 0, 'focus': 0}
     if selected_category == 'VENDOR_PRICE':
         vp_counts['all'] = records.count()
-        vp_counts['priority'] = records.filter(vendor_price_tag='PRIORITY').count()
-        vp_counts['focus'] = records.filter(vendor_price_tag='FOCUS').count()
-        if vp_tag in ('PRIORITY', 'FOCUS'):
-            records = records.filter(vendor_price_tag=vp_tag)
+        vp_counts['priority'] = records.filter(received_at__gte=today_start).count()
+        vp_counts['focus'] = records.filter(received_at__lt=today_start).count()
+        if vp_tag == 'PRIORITY':
+            records = records.filter(received_at__gte=today_start)
+        elif vp_tag == 'FOCUS':
+            records = records.filter(received_at__lt=today_start)
         else:
             vp_tag = 'ALL'
     else:

@@ -55,6 +55,14 @@
                 <label class="form-label small fw-semibold text-nowrap mb-1">User Designation</label>
                 <input type="text" name="user_designation" class="form-control form-control-sm" placeholder="e.g. Sales Manager, Engineer">
             </div>
+            <div class="col" style="min-width: 120px; max-width: 150px;">
+                <label class="form-label small fw-semibold text-nowrap mb-1">Margin (%)</label>
+                <select name="margin" class="form-select form-select-sm">
+                    <option value="">-- Select --</option>
+                    <option value="65">65%</option>
+                    <option value="75">75%</option>
+                </select>
+            </div>
             <div class="col-auto">
                 <button type="submit" class="btn btn-success btn-sm text-nowrap px-3">
                     <i class="bi bi-plus-lg me-1"></i>Add User
@@ -90,6 +98,7 @@
                         <th style="min-width: 150px;">User Number</th>
                         <th style="min-width: 200px;">User Mail ID</th>
                         <th style="min-width: 180px;">User Designation</th>
+                        <th style="min-width: 110px;">Margin (%)</th>
                         <th style="min-width: 130px;">Created At</th>
                         <th style="min-width: 145px;" class="text-center">Action</th>
                     </tr>
@@ -113,6 +122,13 @@
                         </td>
                         <td>
                             <input type="text" name="user_designation" form="form-{{ item.id }}" class="form-control form-control-sm master-edit-field" value="{{ item.user_designation|default:'' }}" disabled>
+                        </td>
+                        <td>
+                            <select name="margin" form="form-{{ item.id }}" class="form-select form-select-sm master-edit-field" disabled>
+                                <option value="">-- Select --</option>
+                                <option value="65" {% if item.margin|floatformat:0 == "65" %}selected{% endif %}>65%</option>
+                                <option value="75" {% if item.margin|floatformat:0 == "75" %}selected{% endif %}>75%</option>
+                            </select>
                         </td>
                         <td class="small text-muted text-nowrap">
                             {{ item.created_at|date:'Y-m-d H:i' }}

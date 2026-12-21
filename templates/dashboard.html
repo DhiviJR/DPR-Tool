@@ -250,6 +250,17 @@ document.querySelectorAll('.ae-tap-card').forEach(function (card) {
             </div>
         </a>
     </div>
+    {% if is_purchase %}
+    <div class="col-md-6 col-xl-3">
+        <a href="{% url 'supplier_details' %}" class="dpr-card-hover">
+            <div class="dpr-action-card dpr-action-success">
+                <i class="bi bi-building fs-4 mb-2 d-block"></i>
+                <small>Supplier Master</small>
+                <h6 class="mb-0">Supplier Details</h6>
+            </div>
+        </a>
+    </div>
+    {% endif %}
     {% if not is_purchase %}
     <div class="col-md-6 col-xl-3">
         <a href="{% url 'customer_po_product_details' %}" class="dpr-card-hover">

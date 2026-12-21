@@ -137,6 +137,65 @@
             </form>
         </div>
     </div>
+
+    <!-- Purchase Email Settings Card -->
+    <div class="card border-0 shadow-sm rounded-4 overflow-hidden mt-4">
+        <div class="card-header bg-white border-bottom py-3 px-4 d-flex align-items-center justify-content-between">
+            <div class="d-flex align-items-center gap-2 text-secondary fw-semibold" style="font-size: 0.78rem; letter-spacing: 0.5px;">
+                <i class="bi bi-cart-check text-primary"></i>
+                <span>PURCHASE EMAIL SETTINGS</span>
+            </div>
+            <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle rounded-pill px-3 py-1 fw-medium" style="font-size: 0.75rem;">
+                Purchase Role
+            </span>
+        </div>
+        <div class="card-body p-4">
+            <form method="post" action="{% url 'email_settings' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="save_purchase">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small text-dark mb-1">Purchase Email ID *</label>
+                        <input type="email" name="email_user" class="form-control form-control-sm" value="{{ purchase_config.email_user|default:'purchase@mesinstruments.co.in' }}" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small text-dark mb-1">Password *</label>
+                        <div class="input-group input-group-sm">
+                            <input type="password" name="email_password" id="purchaseEmailPasswordInput" class="form-control" value="{{ purchase_password|default:'' }}" placeholder="Enter new password to update">
+                            <button class="btn btn-outline-secondary" type="button" onclick="const inp=document.getElementById('purchaseEmailPasswordInput'); const ic=this.querySelector('i'); if(inp.type==='password'){inp.type='text'; ic.className='bi bi-eye-slash';}else{inp.type='password'; ic.className='bi bi-eye';}" title="Show/Hide Password">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold small text-dark mb-1">Default From Email Header</label>
+                        <input type="text" name="default_from_email" class="form-control form-control-sm" value="{{ purchase_config.default_from_email|default:'purchase@mesinstruments.co.in' }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold small text-dark mb-1">Mail Server Host</label>
+                        <input type="text" name="smtp_host" class="form-control form-control-sm" value="{{ purchase_config.smtp_host|default:'mail.mesinstruments.co.in' }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold small text-dark mb-1">SMTP Port</label>
+                        <input type="number" name="smtp_port" class="form-control form-control-sm" value="{{ purchase_config.smtp_port|default:'465' }}">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold small text-dark mb-1">IMAP Port (Sync)</label>
+                        <input type="number" name="imap_port" class="form-control form-control-sm" value="{{ purchase_config.imap_port|default:'993' }}">
+                    </div>
+                </div>
+                <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+                    <div class="text-muted small">
+                        <i class="bi bi-clock me-1"></i>Last updated: {{ purchase_config.updated_at|date:"d M Y, H:i" }}
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm px-4 fw-semibold d-inline-flex align-items-center gap-1">
+                        <i class="bi bi-check2"></i>
+                        <span>Save Purchase Settings</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 
 <!-- Process Details Modal (Professional English) -->
