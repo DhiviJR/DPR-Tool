@@ -23,7 +23,7 @@ def rbac_context(request):
 
     role = getattr(request.user, 'role', 'ADMIN')
     is_business_developer = (role == 'BUSINESS_DEVELOPER')
-    is_admin = (role == 'ADMIN' or is_business_developer or request.user.is_superuser)
+    is_admin = (role in ('ADMIN', 'AGM') or is_business_developer or request.user.is_superuser)
     is_sales = (role == 'SALES')
     is_purchase = (role == 'PURCHASE')
     is_accounts = (role == 'ACCOUNTS')

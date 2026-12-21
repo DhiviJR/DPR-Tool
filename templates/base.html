@@ -117,10 +117,12 @@
                     <i class="bi bi-bell-fill"></i>
                     <span id="adminRfqSlaBellBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="display: none; font-size: 0.65rem;">0</span>
                 </button>
+                {% if user_role == 'ADMIN' or request.user.is_superuser %}
                 <a href="{% url 'email_settings' %}" class="btn btn-outline-light btn-sm shadow-sm d-inline-flex align-items-center gap-1 {% if request.resolver_match.url_name == 'email_settings' %}active{% endif %}" title="Configure Email & SMTP Settings">
                     <i class="bi bi-envelope-gear"></i>
                     <span>Email Settings</span>
                 </a>
+                {% endif %}
                 {% endif %}
                 {% if is_purchase %}
                 <button type="button" class="btn btn-outline-light btn-sm shadow-sm position-relative d-inline-flex align-items-center" id="purchasePriceBellBtn" title="Price Requests">

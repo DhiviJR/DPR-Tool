@@ -6202,6 +6202,15 @@ def rfq_details(request):
     if getattr(request.user, 'role', '') == 'PURCHASE':
         rfqs_to_display = [r for r in rfqs_to_display if getattr(r, 'price_request_to_purchase', False) or getattr(r, 'price_sent_by_purchase', False)]
 
+    q_filter = (request.GET.get('q') or '').strip()
+    if q_filter:
+        ql = q_filter.lower()
+        rfqs_to_display = [
+            r for r in rfqs_to_display
+            if ql in (r.rfq_no or '').lower()
+            or ql in (r.customer.customer_name.lower() if r.customer else '')
+        ]
+
     def _is_rfq_beyond_due(r):
         due_days = sub_cat_due_days.get(getattr(r, 'quotation_sub_category', '') or '', 3)
         base_date = getattr(r, 'mail_date', None) or (
