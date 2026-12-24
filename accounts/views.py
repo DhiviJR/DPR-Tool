@@ -6747,7 +6747,7 @@ def rfq_sla_alerts(request):
             alerts.append({
                 'id': rfq.id,
                 'rfq_no': rfq.rfq_no or f'RFQ-{rfq.id}',
-                'customer': rfq.customer.name if rfq.customer else '',
+                'customer': rfq.customer.customer_name if rfq.customer else '',
                 'sub_category': rfq.quotation_sub_category,
                 'sub_category_label': rfq.get_quotation_sub_category_display(),
                 'days_pending': days_pending,

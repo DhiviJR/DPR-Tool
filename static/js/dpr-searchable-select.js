@@ -106,7 +106,16 @@
         wrap.appendChild(trigger);
         sel.classList.add('dpr-select-native');
         sel.setAttribute('tabindex', '-1');
-        document.body.appendChild(panel);
+        var modalHost = sel.closest('.modal');
+        (modalHost || document.body).appendChild(panel);
+        if (!window._dprSelectFocusGuard) {
+            window._dprSelectFocusGuard = true;
+            document.addEventListener('focusin', function (e) {
+                if (e.target && e.target.closest && e.target.closest('.dpr-select-panel')) {
+                    e.stopImmediatePropagation();
+                }
+            }, true);
+        }
         panel.addEventListener('focusin', function (e) {
             e.stopPropagation();
         });
@@ -196,6 +205,7 @@
             openApi = api;
             position();
             searchInput.focus();
+            setTimeout(function () { searchInput.focus(); }, 0);
         }
 
         function close() {
@@ -235,6 +245,9 @@
             }
         });
 
+        searchInput.addEventListener('mousedown', function (e) {
+            e.stopPropagation();
+        });
         searchInput.addEventListener('input', rebuildOptions);
 
         searchInput.addEventListener('keydown', function (e) {
