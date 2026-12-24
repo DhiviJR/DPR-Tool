@@ -107,6 +107,9 @@
         sel.classList.add('dpr-select-native');
         sel.setAttribute('tabindex', '-1');
         document.body.appendChild(panel);
+        panel.addEventListener('focusin', function (e) {
+            e.stopPropagation();
+        });
 
         sel.dataset.dprSelectReady = '1';
 
