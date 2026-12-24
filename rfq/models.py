@@ -94,6 +94,13 @@ class RFQ(models.Model):
         blank=True,
         related_name='rfq_quotation_approval_requests'
     )
+    quotation_approval_assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='rfq_quotation_approval_assignments'
+    )
     quotation_approval_decided_at = models.DateTimeField(null=True, blank=True)
     quotation_approval_decided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -102,6 +109,8 @@ class RFQ(models.Model):
         blank=True,
         related_name='rfq_quotation_approval_decisions'
     )
+    sla_operation_notified_at = models.DateTimeField(null=True, blank=True)
+    sla_admin_notified_at = models.DateTimeField(null=True, blank=True)
     quotation_approval_remarks = models.TextField(blank=True, null=True)
 
     created_at = models.DateTimeField(auto_now_add=True)

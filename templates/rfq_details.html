@@ -6509,6 +6509,19 @@ document.addEventListener('DOMContentLoaded', function () {
                         <p class="small text-muted mb-2">This RFQ has multiple quotations. Select the quotation to send for admin approval:</p>
                         <div id="sendApprovalQuotationList" class="list-group"></div>
                     </div>
+                    {% if bd_users|length > 1 %}
+                    <div class="mt-3">
+                        <label for="sendApprovalBdSelect" class="form-label small fw-semibold mb-1">Select Business Developer</label>
+                        <select name="assigned_bd_id" id="sendApprovalBdSelect" class="form-select form-select-sm" required>
+                            <option value="">-- Select Business Developer --</option>
+                            {% for bd in bd_users %}
+                            <option value="{{ bd.id }}">{{ bd.username }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% elif bd_users|length == 1 %}
+                    <input type="hidden" name="assigned_bd_id" value="{{ bd_users.0.id }}">
+                    {% endif %}
                 </div>
                 <div class="modal-footer py-2">
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>

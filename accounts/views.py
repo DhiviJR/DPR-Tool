@@ -5068,7 +5068,7 @@ def customer_details(request):
                 raise Http404
             try:
                 with transaction.atomic():
-                    customer.rfqs.all().delete()
+                    customer.rfqs.update(customer=None)
                     customer.delete()
                 messages.success(request, 'Customer deleted successfully.')
             except Exception as e:
@@ -6464,7 +6464,9 @@ def rfq_details(request):
             or any(p.rate_per_unit is not None and p.rate_per_unit > 0 for p in r.products.all())
         )
 
+    bd_users = list(CustomUser.objects.filter(profile__role='BUSINESS_DEVELOPER', is_active=True).order_by('username'))
     return render(request, 'rfq_details.html', {
+        'bd_users': bd_users,
         'rfqs': rfqs_to_display,
         'customers': customers,
         'suppliers': suppliers,
@@ -6769,10 +6771,15 @@ def rfq_send_for_approval(request, rfq_id):
 
         now = timezone.now()
         latest_quotation = RFQQuotation.objects.filter(rfq=rfq).order_by('-created_at').first()
+        assigned_bd = None
+        assigned_bd_id = (request.POST.get('assigned_bd_id') or '').strip()
+        if assigned_bd_id.isdigit():
+            assigned_bd = CustomUser.objects.filter(pk=int(assigned_bd_id), profile__role='BUSINESS_DEVELOPER', is_active=True).first()
 
         rfq.quotation_approval_status = RFQ.APPROVAL_PENDING
         rfq.quotation_approval_requested_at = now
         rfq.quotation_approval_requested_by = request.user
+        rfq.quotation_approval_assigned_to = assigned_bd
         rfq.quotation_approval_decided_at = None
         rfq.quotation_approval_decided_by = None
         rfq.quotation_approval_remarks = None
@@ -6780,6 +6787,7 @@ def rfq_send_for_approval(request, rfq_id):
             'quotation_approval_status',
             'quotation_approval_requested_at',
             'quotation_approval_requested_by',
+            'quotation_approval_assigned_to',
             'quotation_approval_decided_at',
             'quotation_approval_decided_by',
             'quotation_approval_remarks',
@@ -6948,6 +6956,10 @@ def rfq_pending_approvals(request):
             .select_related('customer', 'quotation_approval_requested_by')
             .order_by('quotation_approval_requested_at', 'id')
         )
+        if getattr(request.user, 'role', '') == 'BUSINESS_DEVELOPER':
+            pending = pending.filter(
+                Q(quotation_approval_assigned_to=request.user) | Q(quotation_approval_assigned_to__isnull=True)
+            )
         items = []
         for rfq in pending:
             latest = _latest_rfq_quotation(rfq)
@@ -7443,7 +7455,18 @@ def user_details(request):
                 ud = UserDetail.objects.get(pk=user_detail_id)
             except UserDetail.DoesNotExist:
                 raise Http404
+            linked_customers = list(
+                Customer.objects.filter(Q(user_detail=ud) | Q(user_details=ud))
+                .prefetch_related('user_details')
+                .distinct()
+            )
             ud.delete()
+            for cust in linked_customers:
+                remaining_users = list(cust.user_details.all())
+                cust.contact_person = ', '.join([u.user_name for u in remaining_users]) if remaining_users else None
+                cust.contact_number = ', '.join([u.user_number for u in remaining_users if u.user_number]) if remaining_users else None
+                cust.user_mail_id = ', '.join([u.user_mail_id for u in remaining_users if u.user_mail_id]) if remaining_users else None
+                cust.save(update_fields=['contact_person', 'contact_number', 'user_mail_id'])
             messages.success(request, 'User detail deleted successfully.')
 
         if return_url:
@@ -7453,12 +7476,17 @@ def user_details(request):
     search_query = request.GET.get('search', '').strip()
     user_details_list = list(UserDetail.objects.order_by('user_name'))
 
-    # Map each user_id -> set of customer_ids they are currently linked to
+    # Map each user_id -> set of customer_ids and customer_names they are currently linked to
     user_to_customer_ids = {}
-    for cid, uid in Customer.objects.filter(user_detail__isnull=False).values_list('id', 'user_detail_id'):
+    user_to_customer_names = {}
+    for cid, cname, uid in Customer.objects.filter(user_detail__isnull=False).values_list('id', 'customer_name', 'user_detail_id'):
         user_to_customer_ids.setdefault(uid, set()).add(cid)
-    for cid, uid in Customer.user_details.through.objects.values_list('customer_id', 'userdetail_id'):
+        if cname:
+            user_to_customer_names.setdefault(uid, set()).add(cname)
+    for cid, cname, uid in Customer.user_details.through.objects.values_list('customer_id', 'customer__customer_name', 'userdetail_id'):
         user_to_customer_ids.setdefault(uid, set()).add(cid)
+        if cname:
+            user_to_customer_names.setdefault(uid, set()).add(cname)
     if search_query:
         user_details_list = user_details_list.filter(
             Q(user_name__icontains=search_query) |
@@ -7466,6 +7494,9 @@ def user_details(request):
             Q(user_mail_id__icontains=search_query) |
             Q(user_designation__icontains=search_query)
         )
+    for item in user_details_list:
+        item.is_linked_to_customer = item.id in user_to_customer_ids
+        item.linked_customer_names = ', '.join(sorted(user_to_customer_names.get(item.id, set())))
     return render(request, 'user_details.html', {
         'user_details_list': user_details_list,
         'search_query': search_query,
@@ -12208,6 +12239,57 @@ def ae_section_details(request, section):
 
 
 @login_required
+def _send_margin_approval_email(req_obj, rfq):
+    """Send margin approval request email from ae01@mesinstruments.co.in to management."""
+    try:
+        from django.core.mail import EmailMessage, get_connection
+        from .models import EmailConfiguration
+
+        ae_cfg = (
+            EmailConfiguration.objects.filter(config_type='AE', is_active=True).first()
+            or EmailConfiguration.objects.filter(email_user__iexact='ae01@mesinstruments.co.in', is_active=True).first()
+        )
+        if not ae_cfg:
+            return
+        ae_password = ae_cfg.get_password()
+        if not ae_password:
+            return
+
+        connection = get_connection(
+            host=ae_cfg.smtp_host or 'mail.mesinstruments.co.in',
+            port=int(ae_cfg.smtp_port or 465),
+            username=ae_cfg.email_user or 'ae01@mesinstruments.co.in',
+            password=ae_password,
+            use_ssl=bool(ae_cfg.use_ssl),
+            use_tls=bool(ae_cfg.use_tls),
+            fail_silently=False,
+        )
+        customer_name = rfq.customer.customer_name if getattr(rfq, 'customer', None) else '-'
+        subject = f"Margin Approval Request - {req_obj.rfq_no}"
+        body = (
+            f"Dear Team,\n\n"
+            f"A margin discount approval request has been submitted by Application Engineer ({req_obj.requested_by_username}).\n\n"
+            f"RFQ No: {req_obj.rfq_no}\n"
+            f"Customer: {customer_name}\n"
+            f"User Detail: {req_obj.user_detail_name or '-'}\n"
+            f"User Margin: {req_obj.user_margin}%\n"
+            f"Min Allowed Profit: {req_obj.min_allowed_profit}%\n"
+            f"Requested Profit: {req_obj.requested_profit}%\n"
+            f"Details: {req_obj.details or '-'}\n\n"
+            f"Please review and approve/deny in the DPR System.\n"
+        )
+        email = EmailMessage(
+            subject=subject,
+            body=body,
+            from_email='ae01@mesinstruments.co.in',
+            to=['tamil.sj@mesinstruments.co.in', 'vinoth.ls@mesinstruments.co.in'],
+            connection=connection,
+        )
+        email.send(fail_silently=True)
+    except Exception:
+        pass
+
+
 def send_margin_approval_request(request, rfq_id):
     """Create or check a MarginApprovalRequest when profit % is discounted below the allowed minimum."""
     if request.method != 'POST':
@@ -12251,6 +12333,8 @@ def send_margin_approval_request(request, rfq_id):
         existing_pending.requested_by = request.user
         existing_pending.requested_by_username = request.user.username
         existing_pending.save()
+        if getattr(request.user, 'role', None) == 'APP_ENGINEER':
+            _send_margin_approval_email(existing_pending, rfq)
         return JsonResponse({'success': True, 'already_pending': True, 'message': 'Approval request updated and pending with Admin.'})
 
     req_obj = MarginApprovalRequest.objects.create(
@@ -12265,6 +12349,8 @@ def send_margin_approval_request(request, rfq_id):
         requested_by=request.user,
         requested_by_username=request.user.username,
     )
+    if getattr(request.user, 'role', None) == 'APP_ENGINEER':
+        _send_margin_approval_email(req_obj, rfq)
     return JsonResponse({
         'success': True,
         'request_id': req_obj.id,
@@ -12391,3 +12477,82 @@ def decide_margin_approval(request, req_id):
     req_obj.decided_at = timezone.now()
     req_obj.save(update_fields=['status', 'remarks', 'decided_by', 'decided_by_username', 'decided_at'])
     return JsonResponse({'success': True, 'status': decision})
+
+
+@login_required
+def pending_sla_notifications(request):
+    """
+    Return overdue RFQ SLA notifications for OPERATION and ADMIN roles.
+    - OPERATION: receives notifications for all RFQs past their category SLA days where quotation is not sent.
+    - ADMIN: receives next-day escalation notifications for RFQs still pending after OPERATION was notified.
+    """
+    role = getattr(request.user, 'role', '')
+    is_op = (role == 'OPERATION')
+    is_adm = (request.user.is_superuser or role == 'ADMIN')
+    if not (is_op or is_adm):
+        return JsonResponse({'notifications': []})
+
+    now = timezone.now()
+    today = timezone.localdate()
+    sla_map = RFQ.QUOTATION_SUB_CATEGORY_SLA_DAYS
+
+    qs = RFQ.objects.filter(
+        quotation_sub_category__in=list(sla_map.keys()),
+        quotation_email_sent=False,
+    ).select_related('customer').order_by('-created_at')
+
+    notifications = []
+    for rfq in qs:
+        sla_days = sla_map.get(rfq.quotation_sub_category)
+        if not sla_days:
+            continue
+        ref_dt = rfq.mail_date or rfq.created_at
+        if not ref_dt:
+            continue
+        if hasattr(ref_dt, 'hour'):
+            ref_date = timezone.localtime(ref_dt).date() if timezone.is_aware(ref_dt) else ref_dt.date()
+        else:
+            ref_date = ref_dt
+        days_elapsed = (today - ref_date).days
+        if days_elapsed < sla_days:
+            continue
+
+        if rfq.sla_operation_notified_at is None:
+            rfq.sla_operation_notified_at = now
+            rfq.save(update_fields=['sla_operation_notified_at'])
+
+        op_notified_date = timezone.localtime(rfq.sla_operation_notified_at).date()
+        is_escalated_to_admin = (today - op_notified_date).days >= 1
+        if is_escalated_to_admin and rfq.sla_admin_notified_at is None:
+            rfq.sla_admin_notified_at = now
+            rfq.save(update_fields=['sla_admin_notified_at'])
+
+        if is_adm and not is_op and not is_escalated_to_admin:
+            continue
+
+        if rfq.quotation_approval_status == RFQ.APPROVAL_NONE:
+            pending_reason = 'AE not generated and not sent the request to Business Developer'
+            reason_badge = 'danger'
+        elif rfq.quotation_approval_status == RFQ.APPROVAL_PENDING:
+            pending_reason = 'AE sent approval request to Business Developer — Pending Business Developer approval'
+            reason_badge = 'warning'
+        elif rfq.quotation_approval_status == RFQ.APPROVAL_DENIED:
+            pending_reason = 'Business Developer denied approval — Pending AE re-submission'
+            reason_badge = 'danger'
+        else:
+            pending_reason = 'Approved — Pending sending quotation to customer'
+            reason_badge = 'info'
+
+        notifications.append({
+            'rfq_id': rfq.id,
+            'rfq_no': rfq.rfq_no or f'RFQ #{rfq.id}',
+            'customer_name': rfq.customer.customer_name if rfq.customer else '-',
+            'category': rfq.get_quotation_sub_category_display(),
+            'sla_days': sla_days,
+            'days_elapsed': days_elapsed,
+            'pending_reason': pending_reason,
+            'reason_badge': reason_badge,
+            'escalated_to_admin': is_escalated_to_admin,
+        })
+
+    return JsonResponse({'notifications': notifications})

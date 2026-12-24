@@ -30,6 +30,7 @@ urlpatterns = [
     path('rfq/pending-approvals/', views.rfq_pending_approvals, name='rfq_pending_approvals'),
     path('rfq/<int:rfq_id>/margin-approval-request/', views.send_margin_approval_request, name='send_margin_approval_request'),
     path('rfq/pending-margin-approvals/', views.pending_margin_approvals, name='pending_margin_approvals'),
+    path('rfq/pending-sla-notifications/', views.pending_sla_notifications, name='pending_sla_notifications'),
     path('rfq/margin-approval-status/', views.margin_approval_status, name='margin_approval_status'),
     path('rfq/price-request-status/', views.price_request_status, name='price_request_status'),
     path('rfq/pending-purchase-prices/', views.pending_purchase_price_requests, name='pending_purchase_price_requests'),

@@ -144,10 +144,15 @@
                                 <button type="button" class="btn btn-outline-secondary btn-sm master-cancel-btn d-none text-nowrap">
                                     Cancel
                                 </button>
-                                <button type="submit" name="action" value="delete" form="form-{{ item.id }}" class="btn btn-outline-danger btn-sm text-nowrap"
-                                        onclick="return confirm('Delete this user detail record?');">
+                                {% if item.is_linked_to_customer %}
+                                <button type="button" class="btn btn-outline-danger btn-sm text-nowrap linked-delete-btn" data-form-id="form-{{ item.id }}" data-linked-customers="{{ item.linked_customer_names }}">
                                     <i class="bi bi-trash me-1"></i>Delete
                                 </button>
+                                {% else %}
+                                <button type="submit" name="action" value="delete" form="form-{{ item.id }}" class="btn btn-outline-danger btn-sm text-nowrap">
+                                    <i class="bi bi-trash me-1"></i>Delete
+                                </button>
+                                {% endif %}
                             </div>
                         </td>
                     </tr>
@@ -158,6 +163,28 @@
                     {% endfor %}
                 </tbody>
             </table>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="deleteLinkedUserModal" tabindex="-1" aria-labelledby="deleteLinkedUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title text-danger" id="deleteLinkedUserModalLabel">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i>Confirm Delete
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                This user was linked with the customer<span id="linkedCustomerNamesText" class="fw-semibold text-dark"></span>. Are you sure you want to delete?
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" name="action" value="delete" id="confirmLinkedDeleteBtn" class="btn btn-danger btn-sm">
+                    <i class="bi bi-trash me-1"></i>Delete
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -194,6 +221,22 @@ if (userSearchInput) {
 }
 
 document.addEventListener('click', function (e) {
+    const linkedDeleteBtn = e.target.closest('.linked-delete-btn');
+    if (linkedDeleteBtn) {
+        const modalEl = document.getElementById('deleteLinkedUserModal');
+        const confirmBtn = document.getElementById('confirmLinkedDeleteBtn');
+        const namesSpan = document.getElementById('linkedCustomerNamesText');
+        if (modalEl && confirmBtn) {
+            confirmBtn.setAttribute('form', linkedDeleteBtn.dataset.formId);
+            if (namesSpan) {
+                const names = (linkedDeleteBtn.dataset.linkedCustomers || '').trim();
+                namesSpan.textContent = names ? ` (${names})` : '';
+            }
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+        return;
+    }
+
     const editButton = e.target.closest('.master-edit-btn');
     const cancelButton = e.target.closest('.master-cancel-btn');
 

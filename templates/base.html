@@ -124,6 +124,12 @@
                 </a>
                 {% endif %}
                 {% endif %}
+                {% if user.is_authenticated and user_role == 'OPERATION' and not is_admin %}
+                <button type="button" class="btn btn-outline-light btn-sm shadow-sm position-relative d-inline-flex align-items-center" id="slaOverdueBellBtn" title="Overdue RFQ Quotation Alerts">
+                    <i class="bi bi-bell-fill"></i>
+                    <span id="slaOverdueBellBadge" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style="display: none; font-size: 0.65rem;">0</span>
+                </button>
+                {% endif %}
                 {% if is_purchase %}
                 <button type="button" class="btn btn-outline-light btn-sm shadow-sm position-relative d-inline-flex align-items-center" id="purchasePriceBellBtn" title="Price Requests">
                     <i class="bi bi-bell-fill"></i>
@@ -581,14 +587,22 @@ document.addEventListener('DOMContentLoaded', function() {
 <div class="modal fade" id="adminRfqSlaModal" tabindex="-1" aria-labelledby="adminRfqSlaModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 14px;">
-            <div class="modal-header bg-warning text-dark py-3 px-4" style="border-radius: 14px 14px 0 0;">
-                <h5 class="modal-title fw-bold mb-0" id="adminRfqSlaModalLabel">
-                    <i class="bi bi-exclamation-triangle-fill me-2"></i>RFQ Pending Alerts (<span id="adminRfqSlaCount">0</span>)
+            <div class="modal-header text-white py-3 px-4" style="background: linear-gradient(135deg,#1e293b 0%,#334155 100%); border-radius: 14px 14px 0 0;">
+                <h5 class="modal-title fs-6 fw-bold mb-0 d-flex align-items-center gap-2" id="adminRfqSlaModalLabel">
+                    <i class="bi bi-bell-fill text-warning"></i>
+                    RFQ Pending Alerts (<span id="adminRfqSlaCount">0</span>)
                 </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" id="adminRfqSlaCloseTopBtn"></button>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close" id="adminRfqSlaCloseTopBtn"></button>
             </div>
             <div class="modal-body p-4 bg-white" id="adminRfqSlaList">
                 <div class="text-center text-muted py-4">No pending RFQ alerts right now.</div>
+            </div>
+            <div class="px-4 pb-3 bg-white d-none" id="adminSlaOverdueSection">
+                <hr class="mt-0 mb-3">
+                <h6 class="fw-bold text-danger mb-2">
+                    <i class="bi bi-exclamation-octagon-fill me-1"></i>Overdue RFQ Quotation Alerts
+                </h6>
+                <div class="d-flex flex-column gap-2" id="adminSlaOverdueList"></div>
             </div>
             <div class="modal-footer bg-light py-2.5 px-4 d-flex justify-content-between" style="border-radius: 0 0 14px 14px;">
                 <button type="button" class="btn btn-outline-secondary btn-sm px-3" id="adminRfqSlaRemindBtn">
@@ -604,25 +618,60 @@ document.addEventListener('DOMContentLoaded', function() {
     var SNOOZE_KEY = 'rfqSlaSnoozeUntil';
     var DISMISSED_KEY = 'rfqSlaDismissed';
     var cachedAlerts = [];
+    var cachedOverdue = [];
 
-    function renderAlertList(alerts) {
+    function escOverdue(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function renderOverdueSection(items) {
+        var sectionEl = document.getElementById('adminSlaOverdueSection');
+        var overdueListEl = document.getElementById('adminSlaOverdueList');
+        if (!sectionEl || !overdueListEl) return;
+        if (!items || !items.length) {
+            sectionEl.classList.add('d-none');
+            overdueListEl.innerHTML = '';
+            return;
+        }
+        sectionEl.classList.remove('d-none');
+        overdueListEl.innerHTML = '<div class="list-group list-group-flush">' + items.map(function(item) {
+            var reasonTextClass = item.reason_badge === 'warning' ? 'text-warning-emphasis' : (item.reason_badge === 'info' ? 'text-info-emphasis' : 'text-danger');
+            return '<div class="list-group-item px-2 py-3 d-flex justify-content-between align-items-center gap-3">' +
+                '<div>' +
+                    '<div class="d-flex align-items-center gap-2 flex-wrap">' +
+                        '<a href="/rfq/?rfq_id=' + escOverdue(item.rfq_id) + '" target="_blank" class="fw-bold text-primary text-decoration-none">' + escOverdue(item.rfq_no) + '</a>' +
+                        '<span class="text-muted small">' + escOverdue(item.customer_name) + ' &bull; ' + escOverdue(item.category) + ' (' + escOverdue(item.days_elapsed) + 'd / ' + escOverdue(item.sla_days) + 'd)</span>' +
+                        (item.escalated_to_admin ? '<span class="badge rounded-pill bg-danger-subtle text-danger">Escalated</span>' : '') +
+                    '</div>' +
+                    '<div class="small mt-1 ' + reasonTextClass + '">' + escOverdue(item.pending_reason) + '</div>' +
+                '</div>' +
+                '<a href="/rfq/?rfq_id=' + escOverdue(item.rfq_id) + '" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill px-3 text-nowrap">Open RFQ</a>' +
+            '</div>';
+        }).join('') + '</div>';
+    }
+
+    function renderAlertList(alerts, overdueItems) {
         var listEl = document.getElementById('adminRfqSlaList');
         var countEl = document.getElementById('adminRfqSlaCount');
         var badgeEl = document.getElementById('adminRfqSlaBellBadge');
         if (!listEl || !countEl) return;
 
-        var count = alerts ? alerts.length : 0;
-        countEl.textContent = count;
+        var alertCount = alerts ? alerts.length : 0;
+        var overdueCount = overdueItems ? overdueItems.length : 0;
+        var totalCount = alertCount + overdueCount;
+        countEl.textContent = totalCount;
         if (badgeEl) {
-            if (count > 0) {
-                badgeEl.textContent = count;
+            if (totalCount > 0) {
+                badgeEl.textContent = totalCount;
                 badgeEl.style.display = 'inline-block';
             } else {
                 badgeEl.style.display = 'none';
             }
         }
 
-        if (!count) {
+        renderOverdueSection(overdueItems);
+
+        if (!alertCount) {
             listEl.innerHTML = '<div class="text-center text-muted py-4"><i class="bi bi-check-circle text-success fs-3 d-block mb-2"></i>No pending RFQ alerts right now.</div>';
             return;
         }
@@ -646,36 +695,42 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     function checkAndMaybePopup(forceShow) {
-        fetch('/rfq/sla-alerts/', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-            .then(function(r) { return r.ok ? r.json() : null; })
-            .then(function(data) {
-                if (!data) return;
-                cachedAlerts = data.alerts || [];
-                renderAlertList(cachedAlerts);
+        Promise.all([
+            fetch('/rfq/sla-alerts/', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+                .then(function(r) { return r.ok ? r.json() : null; })
+                .catch(function() { return null; }),
+            fetch('/rfq/pending-sla-notifications/')
+                .then(function(r) { return r.ok ? r.json() : { notifications: [] }; })
+                .catch(function() { return { notifications: [] }; })
+        ]).then(function(results) {
+            var data = results[0];
+            var overdueData = results[1] || { notifications: [] };
+            cachedAlerts = (data && data.alerts) ? data.alerts : [];
+            cachedOverdue = overdueData.notifications || [];
+            renderAlertList(cachedAlerts, cachedOverdue);
 
-                if (forceShow) {
-                    showSlaModal();
-                    return;
-                }
-
-                if (cachedAlerts.length === 0) return;
-
-                var snoozeUntil = parseInt(localStorage.getItem(SNOOZE_KEY) || '0', 10);
-                if (snoozeUntil && Date.now() < snoozeUntil) {
-                    return;
-                }
-                if (snoozeUntil && Date.now() >= snoozeUntil) {
-                    localStorage.removeItem(SNOOZE_KEY);
-                    sessionStorage.removeItem(DISMISSED_KEY);
-                }
-
-                if (sessionStorage.getItem(DISMISSED_KEY) === '1') {
-                    return;
-                }
-
+            if (forceShow) {
                 showSlaModal();
-            })
-            .catch(function() {});
+                return;
+            }
+
+            if (cachedAlerts.length === 0) return;
+
+            var snoozeUntil = parseInt(localStorage.getItem(SNOOZE_KEY) || '0', 10);
+            if (snoozeUntil && Date.now() < snoozeUntil) {
+                return;
+            }
+            if (snoozeUntil && Date.now() >= snoozeUntil) {
+                localStorage.removeItem(SNOOZE_KEY);
+                sessionStorage.removeItem(DISMISSED_KEY);
+            }
+
+            if (sessionStorage.getItem(DISMISSED_KEY) === '1') {
+                return;
+            }
+
+            showSlaModal();
+        });
     }
 
     function initSlaAlerts() {
@@ -847,6 +902,103 @@ document.addEventListener('DOMContentLoaded', function() {
     } else {
         loadPendingMarginApprovals();
         setInterval(loadPendingMarginApprovals, 15000);
+    }
+})();
+</script>
+{% endif %}
+{% if user.is_authenticated and user_role == 'OPERATION' or user.is_authenticated and user_role == 'ADMIN' or user.is_authenticated and user.is_superuser %}
+<div class="modal fade" id="slaOverdueModal" tabindex="-1" aria-labelledby="slaOverdueModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 14px;">
+            <div class="modal-header py-3 px-4 bg-white border-bottom" style="border-radius: 14px 14px 0 0;">
+                <h5 class="modal-title fs-6 fw-bold text-dark d-flex align-items-center gap-2" id="slaOverdueModalLabel">
+                    <span class="badge rounded-circle bg-danger-subtle text-danger p-2"><i class="bi bi-exclamation-octagon-fill"></i></span>
+                    Overdue RFQ Quotation Alerts
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-3 bg-light d-flex flex-column gap-2" id="slaOverdueList"></div>
+            <div class="modal-footer py-2 px-4 bg-white border-top" style="border-radius: 0 0 14px 14px;">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-3" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+(function() {
+    var modalEl = document.getElementById('slaOverdueModal');
+    var listEl = document.getElementById('slaOverdueList');
+    if (!modalEl || !listEl) return;
+
+    var bellBtn = document.getElementById('slaOverdueBellBtn');
+    var bellBadge = document.getElementById('slaOverdueBellBadge');
+
+    function esc(s) {
+        return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function loadSlaOverdueNotifications() {
+        fetch('/rfq/pending-sla-notifications/')
+            .then(function(r) { return r.ok ? r.json() : { notifications: [] }; })
+            .then(function(data) {
+                var items = data.notifications || [];
+                if (bellBadge) {
+                    if (items.length > 0) {
+                        bellBadge.textContent = items.length;
+                        bellBadge.style.display = 'inline-block';
+                    } else {
+                        bellBadge.style.display = 'none';
+                    }
+                }
+                if (!items.length) {
+                    listEl.innerHTML = '<div class="text-center text-muted py-4">No overdue RFQ quotation alerts right now.</div>';
+                    return;
+                }
+                listEl.innerHTML = '';
+                items.forEach(function(item) {
+                    var accentClass = item.reason_badge === 'warning' ? 'border-warning' : (item.reason_badge === 'info' ? 'border-info' : 'border-danger');
+                    var reasonClass = item.reason_badge === 'warning' ? 'bg-warning-subtle text-warning-emphasis' : (item.reason_badge === 'info' ? 'bg-info-subtle text-info-emphasis' : 'bg-danger-subtle text-danger-emphasis');
+                    var card = document.createElement('div');
+                    card.className = 'border border-start border-4 ' + accentClass + ' rounded-3 p-3 bg-white';
+                    card.innerHTML =
+                        '<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">' +
+                            '<div>' +
+                                '<span class="fw-bold text-dark">' + esc(item.rfq_no) + '</span>' +
+                                '<span class="text-muted ms-2 small">' + esc(item.customer_name) + '</span>' +
+                            '</div>' +
+                            '<div class="d-flex align-items-center gap-1 flex-wrap">' +
+                                '<span class="badge rounded-pill bg-light text-secondary border">' + esc(item.category) + ' &bull; ' + esc(item.sla_days) + 'd SLA</span>' +
+                                '<span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">' + esc(item.days_elapsed) + 'd elapsed</span>' +
+                                (item.escalated_to_admin ? '<span class="badge rounded-pill bg-danger text-white">Escalated</span>' : '') +
+                            '</div>' +
+                        '</div>' +
+                        '<div class="d-flex justify-content-between align-items-center flex-wrap gap-2">' +
+                            '<div class="px-2 py-1 rounded-2 small fw-medium ' + reasonClass + '">' +
+                                '<i class="bi bi-exclamation-circle me-1"></i>' + esc(item.pending_reason) +
+                            '</div>' +
+                            '<a href="/rfq/?rfq_id=' + esc(item.rfq_id) + '" target="_blank" class="btn btn-outline-primary btn-sm rounded-pill px-3">' +
+                                'Open RFQ <i class="bi bi-box-arrow-up-right ms-1"></i>' +
+                            '</a>' +
+                        '</div>';
+                    listEl.appendChild(card);
+                });
+            })
+            .catch(function() {});
+    }
+
+    if (bellBtn) {
+        bellBtn.addEventListener('click', function() {
+            loadSlaOverdueNotifications();
+            if (typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', loadSlaOverdueNotifications);
+    } else {
+        loadSlaOverdueNotifications();
     }
 })();
 </script>
